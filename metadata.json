@@ -1,0 +1,6 @@
+{
+  "name": "Apex Formula GP",
+  "description": "3D Formula Racing Simulator with 2026 teams, realistic physics, AI opponents, and multi-camera broadcast HUD.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
