@@ -127,22 +127,28 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
       ? `Loading ${circuit.shortName} Circuit`
       : progress < 80
         ? 'Warming Tyres & Pit Wall Telemetry'
-        : 'Preparing Starting Lights';
+        : sessionMode === 'free_practice' || sessionMode === 'qualifying'
+          ? 'Staging Flying Lap Grid'
+          : 'Preparing Starting Lights';
 
   const compoundStyle = COMPOUND_STYLES[settings.tyreCompound];
 
   const sessionTitle =
-    sessionMode === 'time_trial'
-      ? 'Time Trial Hotlap'
-      : sessionMode === 'championship' && championship?.active
-        ? `Championship · Round ${championship.completedRounds + 1}/${championship.config.calendar.length}`
-        : 'Grand Prix Quick Race';
+    sessionMode === 'free_practice'
+      ? 'Free Practice · FP1'
+      : sessionMode === 'qualifying'
+        ? 'Qualifying · Q1 Shootout'
+        : sessionMode === 'time_trial'
+          ? 'Time Trial Hotlap'
+          : sessionMode === 'championship' && championship?.active
+            ? `Championship · Round ${championship.completedRounds + 1}/${championship.config.calendar.length}`
+            : 'Grand Prix Quick Race';
 
   return (
     <div
       data-testid="loading-screen"
       data-loading-mode={mode}
-      className="fixed inset-0 z-50 flex flex-col justify-between bg-[#090B10] text-slate-100 overflow-hidden"
+      className="fixed inset-0 z-50 flex flex-col justify-between bg-[#090B10] text-slate-100 overflow-y-auto overscroll-contain touch-pan-y"
     >
       {/* Broadcast carbon atmosphere + crisp diagonal F1 telemetry lines */}
       <div
@@ -196,21 +202,21 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
           </div>
         </div>
       ) : (
-        <div className="relative z-10 flex-1 flex flex-col justify-between max-w-4xl w-full mx-auto px-6 py-8 md:py-12">
+        <div className="relative z-10 flex-1 flex flex-col justify-between max-w-4xl w-full mx-auto px-3.5 py-3 sm:px-6 sm:py-8 md:py-12">
           {/* Top Broadcast Header */}
-          <header className="flex items-center justify-between gap-4 border-b border-white/10 pb-4">
-            <div className="flex items-center gap-3.5">
-              <ApexBrandLogo variant="badge" className="w-11 h-11 shrink-0" />
-              <div>
-                <div className="text-[11px] font-display font-bold uppercase tracking-[0.2em] text-[#E10600]">
+          <header className="flex items-center justify-between gap-2.5 border-b border-white/10 pb-2.5 sm:pb-4 shrink-0">
+            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+              <ApexBrandLogo variant="badge" className="w-8 h-8 sm:w-11 sm:h-11 shrink-0" />
+              <div className="min-w-0 flex-1">
+                <div className="text-[10px] sm:text-[11px] font-display font-bold uppercase tracking-[0.18em] text-[#E10600]">
                   {sessionTitle}
                 </div>
-                <h1 className="font-display font-bold text-2xl md:text-3xl text-white uppercase tracking-wide leading-tight">
+                <h1 className="font-display font-bold text-base sm:text-2xl md:text-3xl text-white uppercase tracking-wide leading-tight break-words">
                   {circuit.name}
                 </h1>
               </div>
             </div>
-            <div className="text-right hidden sm:block">
+            <div className="text-right hidden sm:block shrink-0">
               <div className="text-xs uppercase tracking-widest text-slate-400 font-display font-semibold">
                 {circuit.country}
               </div>
@@ -221,16 +227,16 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
           </header>
 
           {/* Center Circuit Briefing Card */}
-          <main className="my-auto py-6">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 bg-[#10141E]/95 border border-white/15 rounded-lg p-6 md:p-7">
+          <main className="my-2 sm:my-auto py-1 sm:py-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-6 bg-[#10141E]/95 border border-white/15 rounded-lg p-3 sm:p-6 md:p-7">
               {/* Circuit Blueprint */}
-              <div className="flex flex-col justify-between bg-[#0B0E15] border border-white/10 rounded-md p-5">
-                <div className="flex items-center justify-between text-xs uppercase tracking-widest text-slate-400 font-display font-semibold mb-2">
+              <div className="flex flex-col justify-between bg-[#0B0E15] border border-white/10 rounded-md p-3 sm:p-5">
+                <div className="flex items-center justify-between text-[11px] sm:text-xs uppercase tracking-widest text-slate-400 font-display font-semibold mb-1 sm:mb-2">
                   <span>Circuit Blueprint</span>
                   <span className="text-slate-200">{circuit.recommendedDownforce} Aero</span>
                 </div>
-                <div className="flex items-center justify-center py-2">
-                  <svg viewBox="0 0 180 160" className="w-52 h-44" role="img" aria-label={`${circuit.name} layout`}>
+                <div className="flex items-center justify-center py-0.5 sm:py-2">
+                  <svg viewBox="0 0 180 160" className="w-28 h-24 sm:w-52 sm:h-44" role="img" aria-label={`${circuit.name} layout`}>
                     <path
                       d={trackBlueprint.pathD}
                       fill="none"
@@ -257,76 +263,82 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
                     />
                   </svg>
                 </div>
-                <div className="grid grid-cols-3 gap-2 pt-3 border-t border-white/10 text-xs">
+                <div className="grid grid-cols-3 gap-2 pt-2 sm:pt-3 border-t border-white/10 text-xs">
                   <div>
-                    <div className="text-slate-400">Length</div>
+                    <div className="text-slate-400 text-[11px] sm:text-xs">Length</div>
                     <div className="font-mono-tabular font-semibold text-white">
                       {(circuit.totalLength / 1000).toFixed(2)} km
                     </div>
                   </div>
                   <div>
-                    <div className="text-slate-400">DRS Zones</div>
+                    <div className="text-slate-400 text-[11px] sm:text-xs">DRS Zones</div>
                     <div className="font-mono-tabular font-semibold text-white">
                       {circuit.drsZones.length} Active
                     </div>
                   </div>
                   <div>
-                    <div className="text-slate-400">Distance</div>
+                    <div className="text-slate-400 text-[11px] sm:text-xs">Distance</div>
                     <div className="font-mono-tabular font-semibold text-white">
-                      {sessionMode === 'time_trial' ? 'Hotlap' : `${settings.totalLaps} Laps`}
+                      {sessionMode === 'free_practice'
+                        ? '5:00 Practice'
+                        : sessionMode === 'qualifying'
+                          ? '3 Flying Laps'
+                          : sessionMode === 'time_trial'
+                            ? 'Hotlap'
+                            : `${settings.totalLaps} Laps`}
                     </div>
                   </div>
                 </div>
               </div>
 
               {/* Entry & Strategy Summary */}
-              <div className="flex flex-col justify-between gap-4">
+              <div className="flex flex-col justify-between gap-2.5 sm:gap-4">
                 <div>
-                  <div className="text-xs uppercase tracking-widest text-slate-400 font-display font-semibold mb-3">
+                  <div className="text-[11px] sm:text-xs uppercase tracking-widest text-slate-400 font-display font-semibold mb-1.5 sm:mb-3">
                     Driver & Strategy Briefing
                   </div>
-                  <div className="flex items-center gap-3.5 bg-[#0B0E15] border border-white/10 rounded-md p-4">
+                  <div className="flex items-center gap-3 bg-[#0B0E15] border border-white/10 rounded-md p-2.5 sm:p-4">
                     <span
-                      className="w-2 h-12 rounded-xs shrink-0"
+                      className="w-1.5 sm:w-2 h-10 sm:h-12 rounded-xs shrink-0"
                       style={{ backgroundColor: team.primaryColor }}
                       aria-hidden="true"
                     />
-                    <div>
-                      <div className="font-display font-bold text-xl text-white tracking-wide">
+                    <div className="min-w-0">
+                      <div className="font-display font-bold text-base sm:text-xl text-white tracking-wide truncate">
                         #{driver.number} {driver.name}
                       </div>
-                      <div className="text-sm text-slate-300">{team.name}</div>
+                      <div className="text-xs sm:text-sm text-slate-300 truncate">{team.name}</div>
                     </div>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3 text-xs">
-                  <div className="bg-[#0B0E15] border border-white/10 rounded-md p-3.5">
-                    <div className="flex items-center gap-1.5 text-slate-400 mb-1">
-                      <Layers className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
-                      <span>Handling Profile</span>
+                <div className="grid grid-cols-2 gap-2 sm:gap-3 text-xs">
+                  <div className="bg-[#0B0E15] border border-white/10 rounded-md p-2.5 sm:p-3.5">
+                    <div className="flex items-center gap-1.5 text-slate-400 mb-0.5 sm:mb-1 text-[11px] sm:text-xs">
+                      <Layers className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-hidden="true" />
+                      <span>Handling</span>
                     </div>
-                    <div className="font-display font-bold text-sm text-white uppercase">
+                    <div className="font-display font-bold text-xs sm:text-sm text-white uppercase">
                       {settings.drivingMode} · {settings.difficulty}
                     </div>
                   </div>
 
-                  <div className="bg-[#0B0E15] border border-white/10 rounded-md p-3.5">
-                    <div className="flex items-center gap-1.5 text-slate-400 mb-1">
-                      <Wind className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
-                      <span>Track Weather</span>
+                  <div className="bg-[#0B0E15] border border-white/10 rounded-md p-2.5 sm:p-3.5">
+                    <div className="flex items-center gap-1.5 text-slate-400 mb-0.5 sm:mb-1 text-[11px] sm:text-xs">
+                      <Wind className="w-3.5 h-3.5 text-sky-400 shrink-0" aria-hidden="true" />
+                      <span>Weather</span>
                     </div>
-                    <div className="font-display font-bold text-sm text-white uppercase">
+                    <div className="font-display font-bold text-xs sm:text-sm text-white uppercase">
                       {settings.weatherMode}
                     </div>
                   </div>
 
-                  <div className="bg-[#0B0E15] border border-white/10 rounded-md p-3.5">
-                    <div className="flex items-center gap-1.5 text-slate-400 mb-1">
-                      <Gauge className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
-                      <span>Starting Compound</span>
+                  <div className="bg-[#0B0E15] border border-white/10 rounded-md p-2.5 sm:p-3.5">
+                    <div className="flex items-center gap-1.5 text-slate-400 mb-0.5 sm:mb-1 text-[11px] sm:text-xs">
+                      <Gauge className="w-3.5 h-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
+                      <span>Compound</span>
                     </div>
-                    <div className="flex items-center gap-2 font-display font-bold text-sm text-white">
+                    <div className="flex items-center gap-1.5 sm:gap-2 font-display font-bold text-xs sm:text-sm text-white">
                       <span
                         className="w-2.5 h-2.5 rounded-full shrink-0"
                         style={{ backgroundColor: compoundStyle.ring }}
@@ -336,12 +348,12 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
                     </div>
                   </div>
 
-                  <div className="bg-[#0B0E15] border border-white/10 rounded-md p-3.5">
-                    <div className="flex items-center gap-1.5 text-slate-400 mb-1">
-                      <Flag className="w-3.5 h-3.5 text-[#E10600]" aria-hidden="true" />
-                      <span>Transmission</span>
+                  <div className="bg-[#0B0E15] border border-white/10 rounded-md p-2.5 sm:p-3.5">
+                    <div className="flex items-center gap-1.5 text-slate-400 mb-0.5 sm:mb-1 text-[11px] sm:text-xs">
+                      <Flag className="w-3.5 h-3.5 text-[#E10600] shrink-0" aria-hidden="true" />
+                      <span>Gearbox</span>
                     </div>
-                    <div className="font-display font-bold text-sm text-white uppercase">
+                    <div className="font-display font-bold text-xs sm:text-sm text-white uppercase">
                       {settings.gearboxMode}
                     </div>
                   </div>
@@ -351,7 +363,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
           </main>
 
           {/* Bottom Loading Progress & Skip */}
-          <footer className="space-y-2.5">
+          <footer className="space-y-2 shrink-0 pt-1.5 sm:pt-2">
             <div className="flex items-center justify-between gap-4">
               <div className="flex items-center gap-3 text-xs uppercase tracking-widest text-slate-300 font-display font-semibold">
                 <span>{raceStageLabel}</span>

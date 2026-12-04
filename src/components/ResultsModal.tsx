@@ -27,6 +27,8 @@ interface ResultsModalProps {
   onSaveHighlight: () => void;
   onDownloadTelemetry: () => void;
   onNextChampionshipRound?: () => void;
+  onStartQualifying?: () => void;
+  onStartRaceFromGrid?: (gridSlot: number) => void;
 }
 
 const PHOTO_CAMERAS: Array<{ id: PodiumPhotoCamera; label: string }> = [
@@ -83,11 +85,17 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
   onSaveHighlight,
   onDownloadTelemetry,
   onNextChampionshipRound,
+  onStartQualifying,
+  onStartRaceFromGrid,
 }) => {
   const [inspectPodium, setInspectPodium] = useState(false);
   const [activePhotoCam, setActivePhotoCam] = useState<PodiumPhotoCamera>('auto');
   const [highlightSaved, setHighlightSaved] = useState(false);
   const [photoCaptured, setPhotoCaptured] = useState(false);
+
+  const isPractice = hud.sessionMode === 'free_practice';
+  const isQualifying = hud.sessionMode === 'qualifying';
+  const isTimedSession = isPractice || isQualifying;
 
   const playerEntry = hud.standings.find((s) => s.isPlayer);
   const podiumFinish = !hud.retiredCrash && hud.playerPosition <= 3;
@@ -227,8 +235,8 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
       aria-modal="true"
       aria-labelledby="results-title"
     >
-      <div className="pointer-events-auto w-full max-w-2xl max-h-[90vh] flex flex-col bg-[#0E121B]/90 border border-white/20 rounded-lg shadow-2xl overflow-hidden">
-        <div className="px-6 py-4 border-b border-white/10 flex items-center justify-between gap-3">
+      <div className="pointer-events-auto w-full max-w-2xl max-h-[92dvh] flex flex-col bg-[#0E121B]/90 border border-white/20 rounded-lg shadow-2xl overflow-hidden">
+        <div className="shrink-0 px-4 py-3 sm:px-6 sm:py-4 border-b border-white/10 flex items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-2 text-xs uppercase tracking-widest text-amber-400 font-display font-bold">
               {podiumFinish ? (
@@ -237,26 +245,40 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
                 <Flag className="w-4 h-4" aria-hidden="true" />
               )}
               <span>
-                {hud.retiredCrash
-                  ? 'Terminal Crash · Official Top-3 Podium Standings'
-                  : 'Chequered Flag · Official Podium Victory Card'}
+                {isPractice
+                  ? 'Free Practice · FP1 Time Sheet'
+                  : isQualifying
+                    ? 'Qualifying · Official Starting Grid'
+                    : hud.retiredCrash
+                      ? 'Terminal Crash · Official Top-3 Podium Standings'
+                      : 'Chequered Flag · Official Podium Victory Card'}
               </span>
             </div>
             <h2
               id="results-title"
               className="font-display font-bold text-2xl md:text-3xl text-white uppercase tracking-wide mt-0.5"
             >
-              {hud.retiredCrash
-                ? 'DNF — Heavy Crash'
-                : hud.playerPosition === 1
-                  ? 'Grand Prix Victory!'
-                  : `Finished P${hud.playerPosition} of ${hud.totalCars}`}
+              {isPractice
+                ? hud.retiredCrash
+                  ? 'Practice Ended — Crash'
+                  : `Practice P${hud.playerPosition} of ${hud.totalCars}`
+                : isQualifying
+                  ? hud.retiredCrash
+                    ? 'Qualifying Crash · Grid Set'
+                    : hud.playerPosition === 1
+                      ? 'Pole Position!'
+                      : `Qualified P${hud.playerPosition} of ${hud.totalCars}`
+                  : hud.retiredCrash
+                    ? 'DNF — Heavy Crash'
+                    : hud.playerPosition === 1
+                      ? 'Grand Prix Victory!'
+                      : `Finished P${hud.playerPosition} of ${hud.totalCars}`}
             </h2>
           </div>
 
           <div className="text-right shrink-0">
             <div className="text-[11px] text-slate-400 uppercase tracking-wider">
-              Personal Best
+              {isTimedSession ? 'Session Best' : 'Personal Best'}
             </div>
             <div className="font-mono-tabular font-bold text-lg text-emerald-400">
               {formatLapTimeMs(hud.bestLapTimeMs)}
@@ -264,37 +286,37 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
           </div>
         </div>
 
-        {/* 1-2-3 Pedestal Helmet Showcase */}
-        {top3.length > 0 && (
+        {/* 1-2-3 Pedestal Helmet Showcase (Race finishes only) */}
+        {!isTimedSession && top3.length > 0 && (
           <div
             data-testid="podium-pedestals"
-            className="grid grid-cols-3 gap-2.5 px-6 pt-3 pb-3 bg-[#090C13]/92 border-b border-white/10 items-end"
+            className="grid grid-cols-3 gap-1.5 sm:gap-2.5 px-3 sm:px-6 pt-2.5 sm:pt-3 pb-2.5 sm:pb-3 bg-[#090C13]/92 border-b border-white/10 items-end"
           >
             {pedestalSlots.map(({ entry, rank, heightCls, borderCls, label, textCls }) =>
               entry ? (
                 <div key={entry.id} className={heightCls}>
                   <div
-                    className={`rounded-md border ${borderCls} bg-[#131826]/95 px-2.5 py-2.5 text-center shadow-lg`}
+                    className={`rounded-md border ${borderCls} bg-[#131826]/95 px-1.5 py-2 sm:px-2.5 sm:py-2.5 text-center shadow-lg`}
                   >
                     <DriverHelmetSvg
                       primary={entry.helmetColor ?? entry.teamColor}
                       accent={entry.helmetAccent ?? '#F8FAFC'}
                       rank={rank}
                     />
-                    <div className={`font-display font-bold text-xs mt-1 ${textCls}`}>
+                    <div className={`font-display font-bold text-[10px] sm:text-xs mt-1 ${textCls}`}>
                       {label} PLACE
                     </div>
-                    <div className="font-display font-bold text-sm text-white uppercase truncate">
+                    <div className="font-display font-bold text-xs sm:text-sm text-white uppercase truncate">
                       {entry.name}
                     </div>
-                    <div className="flex items-center justify-center gap-1.5 mt-0.5 text-[11px] text-slate-400">
+                    <div className="flex items-center justify-center gap-1 sm:gap-1.5 mt-0.5 text-[10px] sm:text-[11px] text-slate-400">
                       <span
                         className="w-1.5 h-3 rounded-xs shrink-0"
                         style={{ backgroundColor: entry.teamColor }}
                         aria-hidden="true"
                       />
                       <span>{entry.teamShortName}</span>
-                      <span className="font-mono-tabular">
+                      <span className="font-mono-tabular truncate">
                         {rank === 1 ? formatLapTimeMs(entry.totalTimeMs) : `+${entry.gapSeconds.toFixed(2)}s`}
                       </span>
                     </div>
@@ -306,8 +328,12 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
         )}
 
         {/* Fastest Lap & Driver of the Day Award Badges */}
-        {(hud.fastestLapDriver || hud.driverOfTheDay) && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 px-6 py-2.5 bg-[#0D111A] border-b border-white/10">
+        {(hud.fastestLapDriver || (!isTimedSession && hud.driverOfTheDay)) && (
+          <div
+            className={`grid grid-cols-1 ${
+              !isTimedSession && hud.driverOfTheDay ? 'sm:grid-cols-2' : ''
+            } gap-2 sm:gap-2.5 px-3 sm:px-6 py-2 sm:py-2.5 bg-[#0D111A] border-b border-white/10`}
+          >
             {hud.fastestLapDriver && (
               <div
                 data-testid="badge-fastest-lap"
@@ -330,7 +356,7 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
               </div>
             )}
 
-            {hud.driverOfTheDay && (
+            {!isTimedSession && hud.driverOfTheDay && (
               <div
                 data-testid="badge-driver-of-the-day"
                 className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-sm bg-amber-950/45 border border-amber-400/45"
@@ -355,21 +381,25 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
         )}
 
         {/* Summary Metrics */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 px-6 py-2.5 bg-[#0B0E15] border-b border-white/10 text-center">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 px-3 sm:px-6 py-2 sm:py-2.5 bg-[#0B0E15] border-b border-white/10 text-center">
           <div>
             <div className="text-[10px] uppercase tracking-wider text-slate-400">
-              Final Position
+              {isQualifying ? 'Starting Grid' : isPractice ? 'Session Rank' : 'Final Position'}
             </div>
             <div className="font-display font-bold text-lg text-white font-mono-tabular">
-              {hud.retiredCrash ? 'DNF' : `P${hud.playerPosition}`}
+              {hud.retiredCrash && !isTimedSession ? 'DNF' : `P${hud.playerPosition}`}
             </div>
           </div>
           <div>
             <div className="text-[10px] uppercase tracking-wider text-slate-400">
-              Total Time
+              {isTimedSession ? 'P1 / Pole Time' : 'Total Time'}
             </div>
             <div className="font-mono-tabular font-bold text-sm text-white mt-0.5">
-              {hud.retiredCrash ? 'RETIRED' : formatLapTimeMs(playerEntry?.totalTimeMs ?? null)}
+              {isTimedSession
+                ? formatLapTimeMs(top3[0]?.bestLapMs ?? null)
+                : hud.retiredCrash
+                  ? 'RETIRED'
+                  : formatLapTimeMs(playerEntry?.totalTimeMs ?? null)}
             </div>
           </div>
           <div>
@@ -396,7 +426,7 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
 
         {/* Championship Round Progress Strip */}
         {hud.sessionMode === 'championship' && championship && (
-          <div className="px-6 py-2.5 bg-[#151B28] border-b border-white/10 space-y-1">
+          <div className="px-3 sm:px-6 py-2.5 bg-[#151B28] border-b border-white/10 space-y-1">
             <div className="flex items-center justify-between text-xs">
               <span className="font-display font-bold uppercase tracking-wider text-amber-400">
                 {championship.config.name} · Round {championship.completedRounds}/{championship.config.calendar.length}
@@ -430,8 +460,8 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
         )}
 
         {/* Classification Table */}
-        <div className="flex-1 overflow-y-auto px-6 py-3">
-          <table className="w-full text-sm text-left">
+        <div className="flex-1 overflow-y-auto overflow-x-auto overscroll-contain touch-pan-y px-3 sm:px-6 py-2.5 sm:py-3">
+          <table className="w-full text-xs sm:text-sm text-left">
             <thead>
               <tr className="text-[11px] uppercase tracking-wider text-slate-400 border-b border-white/10">
                 <th className="pb-1.5 font-medium">Pos</th>
@@ -479,11 +509,17 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
                     )}
                   </td>
                   <td className="py-2 text-right font-mono-tabular text-xs text-slate-300">
-                    {row.retiredCrash
-                      ? 'CRASH'
-                      : row.position === 1
-                        ? formatLapTimeMs(row.totalTimeMs)
-                        : `+${row.gapSeconds.toFixed(2)}s`}
+                    {isTimedSession
+                      ? row.bestLapMs === null
+                        ? 'NO TIME'
+                        : row.position === 1
+                          ? formatLapTimeMs(row.bestLapMs)
+                          : `+${row.gapSeconds.toFixed(2)}s`
+                      : row.retiredCrash
+                        ? 'CRASH'
+                        : row.position === 1
+                          ? formatLapTimeMs(row.totalTimeMs)
+                          : `+${row.gapSeconds.toFixed(2)}s`}
                   </td>
                 </tr>
               ))}
@@ -491,35 +527,39 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
           </table>
         </div>
 
-        <div className="px-5 py-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
+        <div className="shrink-0 px-3 sm:px-5 py-2.5 sm:py-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              data-testid="toggle-podium-view"
-              onClick={() => {
-                setActivePhotoCam('auto');
-                onSelectPhotoCamera('auto');
-                setInspectPodium(true);
-              }}
-              className="flex items-center gap-1.5 px-3 py-2 bg-white/10 hover:bg-white/20 text-amber-300 text-xs font-display font-bold uppercase tracking-wider rounded-md transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-              Photo Mode
-            </button>
-            <button
-              type="button"
-              data-testid="save-highlight-btn"
-              onClick={() => {
-                onSaveHighlight();
-                setHighlightSaved(true);
-                window.setTimeout(() => setHighlightSaved(false), 1800);
-              }}
-              title="Save Race Podium Highlight JSON"
-              className="flex items-center gap-1.5 px-3 py-2 bg-[#171C28] hover:bg-[#1F2636] border border-amber-400/35 text-amber-200 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Film className="w-3.5 h-3.5" aria-hidden="true" />
-              {highlightSaved ? 'Saved!' : 'Save Highlight'}
-            </button>
+            {!isTimedSession && (
+              <>
+                <button
+                  type="button"
+                  data-testid="toggle-podium-view"
+                  onClick={() => {
+                    setActivePhotoCam('auto');
+                    onSelectPhotoCamera('auto');
+                    setInspectPodium(true);
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-2 bg-white/10 hover:bg-white/20 text-amber-300 text-xs font-display font-bold uppercase tracking-wider rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                  Photo Mode
+                </button>
+                <button
+                  type="button"
+                  data-testid="save-highlight-btn"
+                  onClick={() => {
+                    onSaveHighlight();
+                    setHighlightSaved(true);
+                    window.setTimeout(() => setHighlightSaved(false), 1800);
+                  }}
+                  title="Save Race Podium Highlight JSON"
+                  className="flex items-center gap-1.5 px-3 py-2 bg-[#171C28] hover:bg-[#1F2636] border border-amber-400/35 text-amber-200 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Film className="w-3.5 h-3.5" aria-hidden="true" />
+                  {highlightSaved ? 'Saved!' : 'Save Highlight'}
+                </button>
+              </>
+            )}
             <button
               type="button"
               data-testid="export-telemetry-btn"
@@ -532,7 +572,7 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
             </button>
           </div>
 
-          <div className="flex items-center gap-2 ml-auto">
+          <div className="flex flex-wrap items-center gap-2 ml-auto">
             <button
               type="button"
               onClick={onExitToTitle}
@@ -542,7 +582,47 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
               Menu
             </button>
 
-            {hud.sessionMode === 'championship' && championship?.active && onNextChampionshipRound && nextRoundTrack ? (
+            {isPractice && onStartQualifying ? (
+              <>
+                <button
+                  type="button"
+                  onClick={onPlayAgain}
+                  className="flex items-center gap-1.5 px-3 py-2 bg-[#171C28] hover:bg-[#1F2636] border border-white/15 text-slate-200 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                  Retry FP1
+                </button>
+                <button
+                  type="button"
+                  data-testid="results-start-quali-btn"
+                  onClick={onStartQualifying}
+                  className="flex items-center gap-1.5 px-4 py-2 bg-[#E10600] hover:bg-[#F5120C] text-white font-display font-bold text-xs uppercase tracking-wider rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Zap className="w-3.5 h-3.5" aria-hidden="true" />
+                  Start Qualifying (Q1)
+                </button>
+              </>
+            ) : isQualifying && onStartRaceFromGrid ? (
+              <>
+                <button
+                  type="button"
+                  onClick={onPlayAgain}
+                  className="flex items-center gap-1.5 px-3 py-2 bg-[#171C28] hover:bg-[#1F2636] border border-white/15 text-slate-200 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                  Retry Q1
+                </button>
+                <button
+                  type="button"
+                  data-testid="results-start-race-grid-btn"
+                  onClick={() => onStartRaceFromGrid(Math.max(0, hud.playerPosition - 1))}
+                  className="flex items-center gap-1.5 px-4 py-2 bg-[#E10600] hover:bg-[#F5120C] text-white font-display font-bold text-xs uppercase tracking-wider rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Flag className="w-3.5 h-3.5" aria-hidden="true" />
+                  Start Grand Prix from P{hud.playerPosition}
+                </button>
+              </>
+            ) : hud.sessionMode === 'championship' && championship?.active && onNextChampionshipRound && nextRoundTrack ? (
               <button
                 type="button"
                 data-testid="results-next-round-btn"

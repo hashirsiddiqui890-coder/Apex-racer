@@ -63,11 +63,43 @@ export function finalizeUnfinishedCars(
   }
 }
 
+export function estimateCircuitBaseLapMs(trackLengthMeters: number): number {
+  const estAvgSpeedMs = 64.5;
+  return Math.round((Math.max(800, trackLengthMeters) / estAvgSpeedMs) * 1000);
+}
+
+/**
+ * Ensures all non-retired AI cars have a realistic timed flying lap when
+ * Free Practice or Qualifying concludes before every car finishes a timed lap.
+ */
+export function finalizeTimedSessionCars(
+  cars: CarPhysicsState[],
+  trackLengthMeters: number
+): void {
+  const baseLapMs = estimateCircuitBaseLapMs(trackLengthMeters);
+  let aiIndex = 0;
+  for (const car of cars) {
+    if (car.retiredCrash) continue;
+    if (!car.isPlayer && car.bestLapTimeMs === null) {
+      const perf = Math.max(0.88, Math.min(1.06, car.performanceMultiplier || 0.98));
+      // Faster team/driver rating produces quicker lap time plus slight deterministic variance
+      const deterministicJitter = ((aiIndex * 137) % 11) * 115 - 520;
+      const estLapMs = Math.round(baseLapMs / (0.94 + (perf - 0.94) * 1.15) + deterministicJitter);
+      car.bestLapTimeMs = Math.max(15000, estLapMs);
+      car.lastLapTimeMs = car.bestLapTimeMs;
+    }
+    if (!car.isPlayer) aiIndex++;
+    car.finished = true;
+  }
+}
+
 export function buildSortedStandings(
   cars: CarPhysicsState[],
   metaMap: Map<string, DriverMetaLookup>,
-  trackLengthMeters: number
+  trackLengthMeters: number,
+  options?: { sortByBestLap?: boolean }
 ): HudDriverEntry[] {
+  const sortByBestLap = Boolean(options?.sortByBestLap);
   const ranked = cars.map((car) => {
     const meta = metaMap.get(car.id)!;
     return {
@@ -76,6 +108,59 @@ export function buildSortedStandings(
       totalProgress: computeTotalProgress(car),
     };
   });
+
+  if (sortByBestLap) {
+    ranked.sort((a, b) => {
+      if (a.car.retiredCrash !== b.car.retiredCrash) {
+        return a.car.retiredCrash ? 1 : -1;
+      }
+      const bestA = a.car.bestLapTimeMs;
+      const bestB = b.car.bestLapTimeMs;
+      if (bestA !== null && bestB !== null) {
+        return bestA - bestB;
+      }
+      if (bestA !== null) return -1;
+      if (bestB !== null) return 1;
+      return b.totalProgress - a.totalProgress;
+    });
+
+    const poleLapMs = ranked[0]?.car.bestLapTimeMs ?? null;
+    return ranked.map((item, idx) => {
+      const lapMs = item.car.bestLapTimeMs;
+      const gapSeconds =
+        idx > 0 && poleLapMs !== null && lapMs !== null
+          ? Math.max(0, (lapMs - poleLapMs) / 1000)
+          : 0;
+      return {
+        id: item.car.id,
+        code: item.meta.code,
+        name: item.meta.name,
+        teamShortName: item.meta.teamShortName,
+        teamColor: item.meta.teamColor,
+        helmetColor: item.meta.helmetColor,
+        helmetAccent: item.meta.helmetAccent,
+        suitColor: item.meta.suitColor,
+        number: item.meta.number,
+        gridPosition: item.meta.gridPosition,
+        isPlayer: item.car.isPlayer,
+        position: idx + 1,
+        lap: item.car.lap,
+        progress: item.car.trackProgress,
+        totalProgress: item.totalProgress,
+        gapSeconds,
+        bestLapMs: item.car.bestLapTimeMs,
+        lastLapMs: item.car.lastLapTimeMs,
+        totalTimeMs: item.car.bestLapTimeMs ?? item.car.totalTimeMs,
+        penaltySeconds: item.car.penaltySeconds,
+        trackLimitWarnings: item.car.trackLimitWarnings,
+        damagePct: Math.round(item.car.damagePct),
+        retiredCrash: item.car.retiredCrash,
+        finished: item.car.finished,
+        x: item.car.x,
+        z: item.car.z,
+      };
+    });
+  }
 
   ranked.sort((a, b) => {
     if (a.car.retiredCrash !== b.car.retiredCrash) {

@@ -6,7 +6,12 @@ export type WeatherMode = 'dynamic' | 'clear' | 'rain';
 export type WeatherCondition = 'dry' | 'drizzle' | 'rain' | 'storm';
 export type GearboxMode = 'automatic' | 'manual';
 export type CameraMode = 'chase' | 'cockpit' | 'tcam' | 'nose' | 'broadcast';
-export type RaceSessionMode = 'quick_race' | 'time_trial' | 'championship';
+export type RaceSessionMode =
+  | 'quick_race'
+  | 'free_practice'
+  | 'qualifying'
+  | 'time_trial'
+  | 'championship';
 export type GamePhase = 'title' | 'countdown' | 'racing' | 'paused' | 'finished';
 export type TrackId = 'silvervale_gp' | 'monza_veloce' | 'marina_street' | 'ardennes_spa';
 export type MfdPage = 'radar' | 'telemetry' | 'setup';
@@ -279,6 +284,19 @@ export interface HudSnapshot {
   sectorTimesMs: [number | null, number | null, number | null];
   playerPosition: number;
   totalCars: number;
+  sessionRemainingSec: number | null;
   standings: HudDriverEntry[];
+}
+
+export type ShortcutIconStyle = 'shield' | 'checkered' | 'helmet' | 'tachometer';
+export type ShortcutIconShape = 'rounded' | 'circle' | 'squircle';
+export type ShortcutDisplayMode = 'standalone' | 'fullscreen' | 'browser';
+
+export interface ShortcutPreferences {
+  shortName: string;
+  iconStyle: ShortcutIconStyle;
+  accentColor: string;
+  iconShape: ShortcutIconShape;
+  displayMode: ShortcutDisplayMode;
 }
 

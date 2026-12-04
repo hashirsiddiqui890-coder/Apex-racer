@@ -66,17 +66,17 @@ export const DriverCreatorModal: React.FC<DriverCreatorModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-30 flex items-center justify-center p-4 md:p-6 bg-black/75"
+      className="fixed inset-0 z-30 flex items-center justify-center p-2.5 sm:p-4 md:p-6 bg-black/75 overflow-y-auto touch-pan-y"
       role="dialog"
       aria-modal="true"
       aria-labelledby="driver-creator-title"
     >
       <form
         onSubmit={handleSaveAndActivate}
-        className="w-full max-w-5xl max-h-[90vh] flex flex-col bg-[#11151E] border border-white/15 rounded-lg shadow-2xl overflow-hidden"
+        className="w-full max-w-5xl max-h-[92dvh] flex flex-col bg-[#11151E] border border-white/15 rounded-lg shadow-2xl overflow-hidden my-auto"
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-white/10">
+        <div className="shrink-0 flex items-center justify-between px-4 py-3 sm:px-6 sm:py-4 border-b border-white/10">
           <div>
             <h2
               id="driver-creator-title"
@@ -99,7 +99,7 @@ export const DriverCreatorModal: React.FC<DriverCreatorModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="flex-1 overflow-y-auto overscroll-contain touch-pan-y p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6">
           {/* Left Column: Live SVG Portrait + Helmet Preview + Identity */}
           <div className="lg:col-span-5 flex flex-col gap-5">
             <div className="bg-[#0B0E15] border border-white/10 rounded-lg p-5 flex items-center gap-5">
@@ -500,22 +500,22 @@ export const DriverCreatorModal: React.FC<DriverCreatorModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-4 border-t border-white/10 flex items-center justify-between gap-4">
+        <div className="shrink-0 px-4 py-3 sm:px-6 sm:py-4 border-t border-white/10 flex flex-wrap items-center justify-between gap-2.5">
           <span className="text-xs text-slate-400">
             Saved locally to your browser profile and applied to the 3D car immediately.
           </span>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3 ml-auto">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2.5 bg-[#1B2232] hover:bg-[#252E42] border border-white/15 text-slate-200 font-medium text-sm rounded-md transition-colors cursor-pointer"
+              className="px-4 py-2 sm:py-2.5 bg-[#1B2232] hover:bg-[#252E42] border border-white/15 text-slate-200 font-medium text-sm rounded-md transition-colors cursor-pointer whitespace-nowrap"
             >
               Cancel
             </button>
             <button
               type="submit"
               data-save-driver="true"
-              className="flex items-center gap-2 px-6 py-2.5 bg-[#E10600] hover:bg-[#F5120C] text-white font-display font-bold text-sm uppercase tracking-wider rounded-md transition-colors cursor-pointer"
+              className="flex items-center gap-2 px-5 py-2 sm:px-6 sm:py-2.5 bg-[#E10600] hover:bg-[#F5120C] text-white font-display font-bold text-sm uppercase tracking-wider rounded-md transition-colors cursor-pointer whitespace-nowrap"
             >
               <Check className="w-4 h-4" />
               Save & Activate Driver

@@ -121,13 +121,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-30 flex items-center justify-center p-4 md:p-8 bg-black/70"
+      className="fixed inset-0 z-30 flex items-center justify-center p-2.5 sm:p-4 md:p-8 bg-black/70 overflow-y-auto touch-pan-y"
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-title"
     >
-      <div className="w-full max-w-4xl max-h-[88vh] flex flex-col bg-[#11151E] border border-white/15 rounded-lg shadow-2xl overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-b border-white/10">
+      <div className="w-full max-w-4xl max-h-[92dvh] flex flex-col bg-[#11151E] border border-white/15 rounded-lg shadow-2xl overflow-hidden my-auto">
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 sm:py-4 border-b border-white/10">
           <h2
             id="settings-title"
             className="font-display font-bold text-xl text-white tracking-wide uppercase"
@@ -188,7 +188,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-6 space-y-6">
+        <div className="flex-1 overflow-y-auto overscroll-contain touch-pan-y p-4 sm:p-6 space-y-5 sm:space-y-6">
           {activeTab === 'general' && (
             <>
               {/* Driving Physics Mode */}
@@ -729,11 +729,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           )}
         </div>
 
-        <div className="px-6 py-4 border-t border-white/10 flex justify-end">
+        <div className="shrink-0 px-4 py-3 sm:px-6 sm:py-4 border-t border-white/10 flex justify-end">
           <button
             type="button"
             onClick={onClose}
-            className="px-6 py-2.5 bg-[#E10600] hover:bg-[#F5120C] text-white font-display font-bold text-sm uppercase tracking-wider rounded-md transition-colors cursor-pointer whitespace-nowrap"
+            className="px-5 py-2 sm:px-6 sm:py-2.5 bg-[#E10600] hover:bg-[#F5120C] text-white font-display font-bold text-sm uppercase tracking-wider rounded-md transition-colors cursor-pointer whitespace-nowrap"
           >
             Done
           </button>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ApexGuideModal } from './components/ApexGuideModal';
 import { CelebrationOverlay } from './components/CelebrationOverlay';
 import { ChampionshipModal } from './components/ChampionshipModal';
 import { DriverCreatorModal } from './components/DriverCreatorModal';
@@ -10,6 +11,7 @@ import { ResultsModal } from './components/ResultsModal';
 import { SettingsModal } from './components/SettingsModal';
 import { StartupModeModal } from './components/StartupModeModal';
 import { TitleOverlay } from './components/TitleOverlay';
+import { applyDynamicShortcutToDocument, loadShortcutPrefs } from './utils/shortcutCustomizer';
 import {
   buildAiGridSelection,
   DEFAULT_CAMERA_TWEAKS,
@@ -42,6 +44,7 @@ type LoadingOverlayState =
       sessionMode: RaceSessionMode;
       trackId: TrackId;
       championship: ChampionshipState | null;
+      playerGridSlot?: number;
     };
 
 const SETTINGS_STORAGE_KEY = 'apex_formula_gp_settings_v2';
@@ -199,31 +202,83 @@ const INITIAL_HUD: HudSnapshot = {
   sectorTimesMs: [null, null, null],
   playerPosition: 1,
   totalCars: 8,
+  sessionRemainingSec: null,
   standings: [],
 };
+
+function detectGuideUrlTrigger(): { open: boolean; query: string } {
+  if (typeof window === 'undefined') return { open: false, query: '' };
+  const params = new URLSearchParams(window.location.search);
+  const q = params.get('q') ?? '';
+  const path = window.location.pathname.toLowerCase();
+  const isApexLookup =
+    q.toLowerCase().includes('apexracer') ||
+    params.get('guide') === '1' ||
+    path.includes('apexracer00');
+  return {
+    open: isApexLookup,
+    query: q || (isApexLookup ? 'apexracer00' : ''),
+  };
+}
 
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
   const scoredRoundRef = useRef<boolean>(false);
+  const initialGuideTrigger = detectGuideUrlTrigger();
 
   const [settings, setSettings] = useState<RaceSettings>(() => loadSavedSettings());
   const [championship, setChampionship] = useState<ChampionshipState | null>(() => loadSavedChampionship());
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [activeModal, setActiveModal] = useState<'none' | 'garage' | 'driver' | 'settings' | 'championship'>('none');
+  const [guideOpen, setGuideOpen] = useState<boolean>(initialGuideTrigger.open);
+  const [guideInitialQuery] = useState<string>(initialGuideTrigger.query);
+  const [shortcutTrigger, setShortcutTrigger] = useState<number>(0);
   const [showModePrompt, setShowModePrompt] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     const params = new URLSearchParams(window.location.search);
-    if (params.get('autostart') === '1' || params.get('podium') === '1') return false;
+    if (params.get('autostart') === '1' || params.get('podium') === '1' || initialGuideTrigger.open) {
+      return false;
+    }
     return !loadSavedSettings().hasSelectedExperienceMode;
   });
   const [loadingOverlay, setLoadingOverlay] = useState<LoadingOverlayState>(() => {
     if (typeof window === 'undefined') return null;
     const params = new URLSearchParams(window.location.search);
-    if (params.get('autostart') === '1' || params.get('podium') === '1') return null;
+    if (params.get('autostart') === '1' || params.get('podium') === '1' || initialGuideTrigger.open) {
+      return null;
+    }
     return { mode: 'boot' };
   });
   const [contextLost, setContextLost] = useState(false);
+  const touchOverrideRef = useRef<boolean>(false);
+  const [touchControlsEnabled, setTouchControlsEnabled] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const isCoarse =
+      typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+    return (
+      isCoarse ||
+      navigator.maxTouchPoints > 0 ||
+      window.innerWidth < 768 ||
+      window.innerHeight < 540
+    );
+  });
+
+  useEffect(() => {
+    const syncTouchViewport = () => {
+      if (touchOverrideRef.current) return;
+      const isCoarse =
+        typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+      setTouchControlsEnabled(
+        isCoarse ||
+          navigator.maxTouchPoints > 0 ||
+          window.innerWidth < 768 ||
+          window.innerHeight < 540
+      );
+    };
+    window.addEventListener('resize', syncTouchViewport);
+    return () => window.removeEventListener('resize', syncTouchViewport);
+  }, []);
 
   const persistChampionship = useCallback((next: ChampionshipState | null) => {
     setChampionship(next);
@@ -240,14 +295,30 @@ export default function App() {
 
   const pendingRaceRef = useRef<Extract<LoadingOverlayState, { mode: 'race' }> | null>(null);
 
+  useEffect(() => {
+    applyDynamicShortcutToDocument(loadShortcutPrefs());
+  }, []);
+
   const handleStartRace = useCallback(
-    (mode: RaceSessionMode, champOverride?: ChampionshipState | null) => {
+    (
+      mode: RaceSessionMode,
+      options?: ChampionshipState | null | { championship?: ChampionshipState | null; playerGridSlot?: number }
+    ) => {
       setActiveModal('none');
+      setGuideOpen(false);
       scoredRoundRef.current = false;
       if (document.activeElement instanceof HTMLElement) {
         document.activeElement.blur();
       }
-      const resolvedChampionship = champOverride ?? null;
+      const resolvedChampionship =
+        options && 'config' in options
+          ? options
+          : options && 'championship' in options
+            ? (options.championship ?? null)
+            : null;
+      const playerGridSlot =
+        options && !('config' in options) ? options.playerGridSlot : undefined;
+
       const roundIdx = resolvedChampionship?.completedRounds ?? 0;
       const targetTrackId =
         mode === 'championship' && resolvedChampionship?.active
@@ -259,6 +330,7 @@ export default function App() {
         sessionMode: mode,
         trackId: targetTrackId,
         championship: resolvedChampionship,
+        playerGridSlot,
       };
       pendingRaceRef.current = nextOverlay;
       setLoadingOverlay(nextOverlay);
@@ -273,6 +345,7 @@ export default function App() {
     if (pending) {
       engineRef.current?.startRace(pending.sessionMode, {
         championship: pending.championship,
+        playerGridSlot: pending.playerGridSlot,
       });
     }
   }, []);
@@ -446,7 +519,13 @@ export default function App() {
 
   // Title screen Enter/Space start handshake (only when no modal or loading overlay is open)
   useEffect(() => {
-    if (hud.phase !== 'title' || activeModal !== 'none' || showModePrompt || loadingOverlay !== null) {
+    if (
+      hud.phase !== 'title' ||
+      activeModal !== 'none' ||
+      showModePrompt ||
+      guideOpen ||
+      loadingOverlay !== null
+    ) {
       return;
     }
     const onTitleKey = (e: KeyboardEvent) => {
@@ -457,7 +536,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onTitleKey);
     return () => window.removeEventListener('keydown', onTitleKey);
-  }, [hud.phase, activeModal, showModePrompt, loadingOverlay, handleStartRace]);
+  }, [hud.phase, activeModal, showModePrompt, guideOpen, loadingOverlay, handleStartRace]);
 
   return (
     <div className="relative w-full h-full bg-[#090B10] overflow-hidden">
@@ -465,7 +544,7 @@ export default function App() {
       <div
         ref={mountRef}
         data-testid="race-canvas-container"
-        className="absolute inset-0 w-full h-full"
+        className="absolute inset-0 w-full h-full touch-none"
       />
 
       {contextLost && (
@@ -492,12 +571,14 @@ export default function App() {
         <TitleOverlay
           settings={settings}
           activeChampionship={championship}
+          shortcutTrigger={shortcutTrigger}
           onStartRace={(mode) => handleStartRace(mode)}
           onOpenChampionship={() => setActiveModal('championship')}
           onOpenGarage={() => setActiveModal('garage')}
           onOpenDriverCreator={() => setActiveModal('driver')}
           onOpenSettings={() => setActiveModal('settings')}
           onOpenModeSelector={() => setShowModePrompt(true)}
+          onOpenGuide={() => setGuideOpen(true)}
         />
       )}
 
@@ -568,18 +649,26 @@ export default function App() {
           hud={hud}
           muted={settings.muted}
           showProximityRadar={settings.showProximityRadar ?? true}
+          touchControlsEnabled={touchControlsEnabled}
           inputBindings={settings.inputBindings}
           onCycleCamera={() => engineRef.current?.cycleCamera()}
           onToggleMute={() => {
             const nextMuted = engineRef.current?.toggleMute() ?? !settings.muted;
             handleUpdateSettings({ ...settings, muted: nextMuted });
           }}
+          onToggleTouchControls={() => {
+            touchOverrideRef.current = true;
+            setTouchControlsEnabled((v) => !v);
+          }}
+          onTouchInputChange={(partial) => engineRef.current?.setTouchControls(partial)}
+          onToggleDrs={() => engineRef.current?.toggleDrs()}
           onTogglePit={() => engineRef.current?.togglePitRequest()}
           onSelectPitCompound={(compound) => engineRef.current?.setNextPitCompound(compound)}
           onCycleMfd={() => engineRef.current?.cycleMfdPage()}
           onSelectMfdPage={(page) => engineRef.current?.setMfdPage(page)}
           onRestart={() => engineRef.current?.restartRace()}
           onPause={() => engineRef.current?.pauseRace()}
+          onEndSession={() => engineRef.current?.endTimedSessionEarly()}
         />
       )}
 
@@ -590,12 +679,16 @@ export default function App() {
           onRestart={() => engineRef.current?.restartRace()}
           onCycleCamera={() => engineRef.current?.cycleCamera()}
           onExitToTitle={() => engineRef.current?.returnToTitle()}
+          onEndSession={() => engineRef.current?.endTimedSessionEarly()}
+          onOpenGuide={() => setGuideOpen(true)}
         />
       )}
 
       {hud.phase === 'finished' && hud.celebrationStage !== 'victory_overlay' && (
         <CelebrationOverlay
           hud={hud}
+          touchControlsEnabled={touchControlsEnabled}
+          onTouchInputChange={(partial) => engineRef.current?.setTouchControls(partial)}
           onSkipToResults={() => engineRef.current?.skipCelebrationToOverlay()}
         />
       )}
@@ -612,6 +705,22 @@ export default function App() {
           onSaveHighlight={handleSaveHighlight}
           onDownloadTelemetry={handleDownloadTelemetry}
           onNextChampionshipRound={handleRaceNextChampionshipRound}
+          onStartQualifying={() => handleStartRace('qualifying')}
+          onStartRaceFromGrid={(gridSlot) =>
+            handleStartRace('quick_race', { playerGridSlot: gridSlot })
+          }
+        />
+      )}
+
+      {guideOpen && (
+        <ApexGuideModal
+          initialQuery={guideInitialQuery}
+          onStartFreePractice={() => handleStartRace('free_practice')}
+          onStartQualifying={() => handleStartRace('qualifying')}
+          onStartQuickRace={() => handleStartRace('quick_race')}
+          onOpenGarage={() => setActiveModal('garage')}
+          onOpenShortcutCustomizer={() => setShortcutTrigger((n) => n + 1)}
+          onClose={() => setGuideOpen(false)}
         />
       )}
     </div>

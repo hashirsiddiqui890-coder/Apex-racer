@@ -1299,4 +1299,180 @@ test('Post-finish Victory Donuts allow steering and throttle spin while freezing
   assert.ok(car.lateralSlip > 0.35, 'Victory donuts generate high rear lateral slip for smoke/skidmarks');
 });
 
+test('mergeDrivingInputs combines touch pedals/steering cleanly and applyCameraOrbitDelta clamps yaw & pitch', async () => {
+  const { applyCameraOrbitDelta, mergeDrivingInputs } = await import('./input');
+
+  const emptyPad = {
+    connected: false,
+    name: '',
+    steer: 0,
+    throttle: 0,
+    brake: 0,
+    ersHeld: false,
+    drsPressed: false,
+    mfdPressed: false,
+    boxPressed: false,
+    cameraPressed: false,
+    shiftUpPressed: false,
+    shiftDownPressed: false,
+  };
+
+  const touchActive = mergeDrivingInputs({
+    kbThrottle: 0,
+    kbBrake: 0,
+    kbSteer: 0,
+    kbErsHeld: false,
+    pad: emptyPad,
+    touch: { throttle: 1, brake: 0, steer: 1, ersHeld: true },
+    drsRequested: true,
+    shiftUp: false,
+    shiftDown: false,
+  });
+
+  assert.equal(touchActive.throttle, 1);
+  assert.equal(touchActive.brake, 0);
+  assert.equal(touchActive.steer, 1);
+  assert.equal(touchActive.ersRequested, true);
+  assert.equal(touchActive.drsRequested, true);
+
+  const orbit = applyCameraOrbitDelta(0, 0, 120, -40);
+  assert.ok(orbit.yawOffset < 0, 'Dragging right orbits camera yaw smoothly');
+  assert.ok(orbit.pitchOffset < 0, 'Dragging up tilts pitch within clamp bounds');
+
+  const clamped = applyCameraOrbitDelta(0, 0, -5000, 5000);
+  assert.ok(clamped.yawOffset <= Math.PI && clamped.yawOffset >= -Math.PI);
+  assert.ok(clamped.pitchOffset <= 0.85 && clamped.pitchOffset >= -0.35);
+});
+
+test('computeDragSteer and computeTiltSteer map analog thumb drag and phone tilt accurately', async () => {
+  const { computeDragSteer, computeTiltSteer } = await import('./input');
+
+  assert.equal(computeDragSteer(0), 0);
+  assert.equal(computeDragSteer(-56, 56), 1);
+  assert.equal(computeDragSteer(56, 56), -1);
+  assert.equal(computeDragSteer(-200, 56), 1);
+
+  assert.equal(computeTiltSteer(2.0, 0, 0), 0, 'Small hand jitter stays inside tilt deadzone');
+  assert.ok(computeTiltSteer(-20, 0, 0) > 0.5, 'Portrait left tilt steers left (+1)');
+  assert.ok(computeTiltSteer(20, 0, 0) < -0.5, 'Portrait right tilt steers right (-1)');
+  assert.ok(computeTiltSteer(0, -20, 90) > 0.5, 'Landscape 90deg left tilt uses beta axis cleanly');
+  assert.ok(computeTiltSteer(0, -20, 270) < -0.5, 'Landscape 270deg inverts beta axis cleanly');
+});
+
+test('computeAspectAwareFov and computeAspectDistanceMultiplier preserve desktop framing and widen portrait mobile view', async () => {
+  const { computeAspectAwareFov, computeAspectDistanceMultiplier } = await import('./input');
+
+  // Desktop 16:9 and phone landscape keep exact base FOV and 1.0x distance
+  assert.equal(computeAspectAwareFov(58, 16 / 9, 68, 98), 58);
+  assert.equal(computeAspectAwareFov(45, 844 / 390, 60, 90), 45);
+  assert.equal(computeAspectDistanceMultiplier(16 / 9), 1);
+
+  // Portrait phone (390x844 => aspect 0.462) expands vertical FOV cleanly within cap and pulls camera back
+  const portraitAspect = 390 / 844;
+  const chasePortraitFov = computeAspectAwareFov(58, portraitAspect, 68, 98);
+  const titlePortraitFov = computeAspectAwareFov(45, portraitAspect, 60, 90);
+  const distScale = computeAspectDistanceMultiplier(portraitAspect, 1.44);
+
+  assert.ok(chasePortraitFov > 85 && chasePortraitFov <= 98, `Expected wide portrait chase FOV, got ${chasePortraitFov}`);
+  assert.ok(titlePortraitFov > 80 && titlePortraitFov <= 90, `Expected wide portrait title FOV, got ${titlePortraitFov}`);
+  assert.ok(distScale > 1.3 && distScale <= 1.44, `Expected portrait distance pull-back > 1.3x, got ${distScale}`);
+});
+
+test('Timed sessions (Practice/Qualifying) rank by fastest valid lap and finalize AI benchmarks', async () => {
+  const { finalizeTimedSessionCars } = await import('./raceState');
+  const player = createCarPhysicsState({
+    id: 'player',
+    isPlayer: true,
+    x: 0,
+    z: 0,
+    yaw: 0,
+    sampleIndex: 0,
+    trackProgress: 0.2,
+    tyreCompound: 'soft',
+  });
+  player.bestLapTimeMs = 42_100;
+
+  const slowAi = createCarPhysicsState({
+    id: 'ai_slow',
+    isPlayer: false,
+    x: 0,
+    z: 0,
+    yaw: 0,
+    sampleIndex: 0,
+    trackProgress: 0.6,
+    tyreCompound: 'medium',
+    performanceMultiplier: 0.94,
+  });
+  slowAi.bestLapTimeMs = 43_400;
+
+  const unrecordedAi = createCarPhysicsState({
+    id: 'ai_unrecorded',
+    isPlayer: false,
+    x: 0,
+    z: 0,
+    yaw: 0,
+    sampleIndex: 0,
+    trackProgress: 0.1,
+    tyreCompound: 'soft',
+    performanceMultiplier: 1.0,
+  });
+  unrecordedAi.bestLapTimeMs = null;
+
+  finalizeTimedSessionCars([player, slowAi, unrecordedAi], TEST_CIRCUIT.totalLength);
+  assert.ok(unrecordedAi.bestLapTimeMs !== null && unrecordedAi.bestLapTimeMs > 0, 'AI without a completed flying lap gets a realistic qualifying benchmark');
+  assert.equal(player.finished, true);
+  assert.equal(slowAi.finished, true);
+
+  const metaMap = new Map([
+    ['player', { id: 'player', code: 'LEC', name: 'Charles Leclerc', teamShortName: 'FER', teamColor: '#C8102E', number: 16 }],
+    ['ai_slow', { id: 'ai_slow', code: 'STR', name: 'Lance Stroll', teamShortName: 'AMR', teamColor: '#006F62', number: 18 }],
+    ['ai_unrecorded', { id: 'ai_unrecorded', code: 'VER', name: 'Max Verstappen', teamShortName: 'RBR', teamColor: '#14224A', number: 1 }],
+  ]);
+
+  unrecordedAi.bestLapTimeMs = 41_800; // Faster flying lap -> P1 Pole
+  const qStandings = buildSortedStandings([player, slowAi, unrecordedAi], metaMap, TEST_CIRCUIT.totalLength, {
+    sortByBestLap: true,
+  });
+  assert.equal(qStandings[0].id, 'ai_unrecorded');
+  assert.equal(qStandings[0].position, 1);
+  assert.equal(qStandings[1].id, 'player');
+  assert.equal(qStandings[1].position, 2);
+  assert.ok(Math.abs(qStandings[1].gapSeconds - 0.3) < 0.01, 'Gap to pole reflects 0.30s delta');
+  assert.equal(qStandings[2].id, 'ai_slow');
+  assert.equal(qStandings[2].position, 3);
+});
+
+test('ApexRacer00 guide search and Device Shortcut Studio manifest builder work reliably', async () => {
+  const { searchApexGuide } = await import('../data/apexGuide');
+  const { buildDynamicWebManifest, DEFAULT_SHORTCUT_PREFS, sanitizeShortcutName } = await import(
+    '../utils/shortcutCustomizer'
+  );
+
+  const apexMatches = searchApexGuide('apexracer00');
+  assert.ok(apexMatches.length >= 1, 'Searching apexracer00 returns Play Assistant topics');
+
+  const qualiMatches = searchApexGuide('qualifying');
+  assert.ok(
+    qualiMatches.some((t) => t.id === 'qualifying-guide'),
+    'Searching qualifying surfaces the Qualifying Shootout topic'
+  );
+
+  assert.equal(sanitizeShortcutName('   '), 'ApexRacer00');
+  assert.equal(sanitizeShortcutName('My F1 Racer 2026 Plus').length, 14);
+
+  const manifest = buildDynamicWebManifest(
+    {
+      ...DEFAULT_SHORTCUT_PREFS,
+      shortName: 'ApexRacer00',
+      accentColor: '#0EA5E9',
+      displayMode: 'fullscreen',
+    },
+    'data:image/png;base64,192',
+    'data:image/png;base64,512'
+  );
+  assert.equal(manifest.short_name, 'ApexRacer00');
+  assert.equal(manifest.theme_color, '#0EA5E9');
+  assert.equal(manifest.display, 'fullscreen');
+  assert.equal(manifest.icons.length, 3);
+});
 

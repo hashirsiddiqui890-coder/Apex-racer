@@ -1,6 +1,7 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Camera,
+  Flag,
   Fuel,
   Gamepad2,
   Pause,
@@ -8,10 +9,11 @@ import {
   Radio,
   RotateCcw,
   Sliders,
+  Smartphone,
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { formatKeyLabel } from '../game/input';
+import { formatKeyLabel, type TouchControlState } from '../game/input';
 import { formatLapTimeMs } from '../game/raceState';
 import { getCircuitById } from '../game/track';
 import type {
@@ -21,20 +23,26 @@ import type {
   MfdPage,
   TyreCompound,
 } from '../game/types';
+import { TouchDrivingControls } from './TouchDrivingControls';
 
 interface RaceHudProps {
   hud: HudSnapshot;
   muted: boolean;
   showProximityRadar: boolean;
+  touchControlsEnabled: boolean;
   inputBindings?: InputBindings;
   onCycleCamera: () => void;
   onToggleMute: () => void;
+  onToggleTouchControls: () => void;
+  onTouchInputChange: (partial: Partial<TouchControlState>) => void;
+  onToggleDrs: () => void;
   onTogglePit: () => void;
   onSelectPitCompound: (compound: TyreCompound) => void;
   onCycleMfd: () => void;
   onSelectMfdPage: (page: MfdPage) => void;
   onRestart: () => void;
   onPause: () => void;
+  onEndSession?: () => void;
 }
 
 const CAMERA_LABELS: Record<CameraMode, string> = {
@@ -50,20 +58,36 @@ function formatSectorTimeMs(ms: number | null): string {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
+function formatSessionClock(sec: number | null): string {
+  if (sec === null || !Number.isFinite(sec)) return '--:--';
+  const clamped = Math.max(0, Math.ceil(sec));
+  const mins = Math.floor(clamped / 60);
+  const rem = clamped % 60;
+  return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+}
+
 export const RaceHud: React.FC<RaceHudProps> = ({
   hud,
   muted,
   showProximityRadar,
+  touchControlsEnabled,
   inputBindings,
   onCycleCamera,
   onToggleMute,
+  onToggleTouchControls,
+  onTouchInputChange,
+  onToggleDrs,
   onTogglePit,
   onSelectPitCompound,
   onCycleMfd,
   onSelectMfdPage,
   onRestart,
   onPause,
+  onEndSession,
 }) => {
+  const [mobileTowerOpen, setMobileTowerOpen] = useState(false);
+  const isTimedSession = hud.sessionMode === 'free_practice' || hud.sessionMode === 'qualifying';
+
   // Precompute SVG minimap path & transform bounds from active circuit spline
   const minimap = useMemo(() => {
     const circuit = getCircuitById(hud.trackId);
@@ -122,29 +146,49 @@ export const RaceHud: React.FC<RaceHudProps> = ({
   const closeDangerTarget = hud.radarTargets.find((t) => t.distM < 12);
 
   return (
-    <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-4 md:p-5">
-      {/* Top Row: Leaderboard + Commentary (Top-Left) & FIA Splits + Warnings/Penalties (Top-Center) & Minimap + Utility Buttons (Top-Right) */}
-      <div className="flex items-start justify-between gap-4">
+    <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-2 [@media(min-height:540px)]:sm:p-4 md:p-5">
+      {/* Top Section: Leaderboard/Commentary + FIA Splits + Minimap/Buttons, with top-centered warnings */}
+      <div className="flex flex-col gap-1.5">
+      <div className="flex items-start justify-between gap-2 sm:gap-4">
         {/* Top-Left Column: Position, Lap, Compact F1 Leaderboard + Commentary Box */}
-        <div className="flex flex-col items-start gap-2 max-w-[290px]">
-          <div className="w-full bg-[#0B0E15]/88 border border-white/12 rounded-md px-3.5 py-2.5 min-w-[210px] shadow-lg">
-          <div className="flex items-baseline justify-between gap-4 pb-2 border-b border-white/10">
-            <div className="flex items-baseline gap-1.5">
-              <span className="font-display font-bold text-2xl text-white leading-none font-mono-tabular">
-                {hud.sessionMode === 'time_trial' ? 'TT' : `P${hud.playerPosition}`}
+        <div className="flex flex-col items-start gap-1.5 sm:gap-2 max-w-[168px] sm:max-w-[290px]">
+          <div className="w-full bg-[#0B0E15]/88 border border-white/12 rounded-md px-2.5 py-1.5 sm:px-3.5 sm:py-2.5 min-w-[144px] sm:min-w-[210px] shadow-lg">
+          <div className="flex items-baseline justify-between gap-2 sm:gap-4 pb-1.5 sm:pb-2 border-b border-white/10">
+            <div className="flex items-baseline gap-1 sm:gap-1.5">
+              <span
+                data-testid="hud-session-badge"
+                className="font-display font-bold text-lg sm:text-2xl text-white leading-none font-mono-tabular"
+              >
+                {hud.sessionMode === 'time_trial'
+                  ? 'TT'
+                  : hud.sessionMode === 'free_practice'
+                    ? 'FP1'
+                    : hud.sessionMode === 'qualifying'
+                      ? 'Q1'
+                      : `P${hud.playerPosition}`}
               </span>
               {hud.sessionMode !== 'time_trial' && (
-                <span className="text-xs text-slate-400 font-mono-tabular">
-                  /{hud.totalCars}
+                <span className="text-[11px] sm:text-xs text-slate-400 font-mono-tabular">
+                  {isTimedSession ? `P${hud.playerPosition}/${hud.totalCars}` : `/${hud.totalCars}`}
                 </span>
               )}
             </div>
             <div className="text-right">
-              <div className="text-[11px] uppercase tracking-wider text-slate-400">
-                {hud.sessionMode === 'time_trial'
-                  ? `Lap ${hud.currentLap}`
-                  : `Lap ${hud.currentLap}/${hud.totalLaps}`}
-              </div>
+              {isTimedSession && hud.sessionRemainingSec !== null ? (
+                <div
+                  data-testid="hud-session-timer"
+                  className="text-[11px] uppercase tracking-wider text-amber-400 font-mono-tabular font-bold"
+                >
+                  {formatSessionClock(hud.sessionRemainingSec)}
+                  {hud.sessionMode === 'qualifying' ? ` · L${hud.currentLap}/${hud.totalLaps}` : ` · L${hud.currentLap}`}
+                </div>
+              ) : (
+                <div className="text-[11px] uppercase tracking-wider text-slate-400">
+                  {hud.sessionMode === 'time_trial'
+                    ? `Lap ${hud.currentLap}`
+                    : `Lap ${hud.currentLap}/${hud.totalLaps}`}
+                </div>
+              )}
               <div className="font-mono-tabular text-sm font-bold text-white">
                 {formatLapTimeMs(hud.currentLapTimeMs)}
               </div>
@@ -152,15 +196,15 @@ export const RaceHud: React.FC<RaceHudProps> = ({
           </div>
 
           {/* Sector Splits & Best Lap */}
-          <div className="flex items-center justify-between gap-2 py-1.5 text-[11px] border-b border-white/10">
-            <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 py-1.5 text-[10px] sm:text-[11px] border-b border-white/10">
+            <div className="flex items-center gap-1">
               {[0, 1, 2].map((sIdx) => {
                 const done = hud.sectorTimesMs[sIdx] !== null;
                 const active = hud.sectorIndex === sIdx;
                 return (
                   <span
                     key={sIdx}
-                    className={`px-1.5 py-0.5 rounded-xs font-mono-tabular font-semibold ${
+                    className={`px-1 sm:px-1.5 py-0.5 rounded-xs font-mono-tabular font-semibold ${
                       done
                         ? 'bg-emerald-500/20 text-emerald-300'
                         : active
@@ -173,47 +217,68 @@ export const RaceHud: React.FC<RaceHudProps> = ({
                 );
               })}
             </div>
-            <div className="font-mono-tabular text-slate-300">
+            <div className="font-mono-tabular text-slate-300 whitespace-nowrap">
               Best {formatLapTimeMs(hud.bestLapTimeMs)}
             </div>
           </div>
 
-          {/* Compact Live Standings */}
+          {/* Compact Live Standings (Collapsible in Mobile Touch mode) */}
           {hud.sessionMode !== 'time_trial' && (
-            <div className="mt-1.5 space-y-1">
-              {visibleTower.map((entry) => (
-                <div
-                  key={entry.id}
-                  className={`flex items-center justify-between gap-3 px-1.5 py-0.5 rounded-xs text-xs ${
-                    entry.isPlayer ? 'bg-white/12 text-white font-semibold' : 'text-slate-300'
-                  }`}
+            <>
+              {touchControlsEnabled && (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={() => setMobileTowerOpen((v) => !v)}
+                  className="pointer-events-auto mt-1 w-full flex items-center justify-between px-1.5 py-0.5 rounded-xs bg-white/5 hover:bg-white/10 text-[10px] font-display font-bold uppercase tracking-wider text-slate-300 cursor-pointer"
                 >
-                  <div className="flex items-center gap-2">
-                    <span className="w-3.5 text-right font-mono-tabular text-slate-400">
-                      {entry.position}
-                    </span>
-                    <span
-                      className="w-1 h-3 rounded-xs shrink-0"
-                      style={{ backgroundColor: entry.teamColor }}
-                      aria-hidden="true"
-                    />
-                    <span className="font-display tracking-wide">{entry.code}</span>
-                  </div>
-                  <div className="flex items-center gap-1.5 font-mono-tabular text-[11px]">
-                    {entry.penaltySeconds > 0 && (
-                      <span className="px-1 py-0.5 rounded-xs bg-rose-600/85 text-white font-bold text-[10px]">
-                        +{entry.penaltySeconds}s
-                      </span>
-                    )}
-                    <span className="text-slate-400">
-                      {entry.position === 1
-                        ? 'Leader'
-                        : `+${entry.gapSeconds.toFixed(1)}s`}
-                    </span>
-                  </div>
+                  <span>Timing</span>
+                  <span>{mobileTowerOpen ? 'Hide' : 'Show'}</span>
+                </button>
+              )}
+              {(!touchControlsEnabled || mobileTowerOpen) && (
+                <div className="mt-1.5 space-y-1">
+                  {visibleTower.map((entry) => (
+                    <div
+                      key={entry.id}
+                      className={`flex items-center justify-between gap-3 px-1.5 py-0.5 rounded-xs text-xs ${
+                        entry.isPlayer ? 'bg-white/12 text-white font-semibold' : 'text-slate-300'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="w-3.5 text-right font-mono-tabular text-slate-400">
+                          {entry.position}
+                        </span>
+                        <span
+                          className="w-1 h-3 rounded-xs shrink-0"
+                          style={{ backgroundColor: entry.teamColor }}
+                          aria-hidden="true"
+                        />
+                        <span className="font-display tracking-wide">{entry.code}</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 font-mono-tabular text-[11px]">
+                        {entry.penaltySeconds > 0 && (
+                          <span className="px-1 py-0.5 rounded-xs bg-rose-600/85 text-white font-bold text-[10px]">
+                            +{entry.penaltySeconds}s
+                          </span>
+                        )}
+                        <span className="text-slate-400">
+                          {isTimedSession
+                            ? entry.bestLapMs === null
+                              ? 'OUT'
+                              : entry.position === 1
+                                ? formatLapTimeMs(entry.bestLapMs)
+                                : `+${entry.gapSeconds.toFixed(2)}s`
+                            : entry.position === 1
+                              ? 'Leader'
+                              : `+${entry.gapSeconds.toFixed(1)}s`}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
+              )}
+            </>
           )}
           </div>
 
@@ -253,9 +318,10 @@ export const RaceHud: React.FC<RaceHudProps> = ({
           )}
         </div>
 
-        {/* Top-Center: FIA Lap Timing, Sector Splits & Top Warnings/Penalties */}
-        <div className="flex flex-col items-center gap-2">
-          <div className="hidden md:flex bg-[#0B0E15]/90 border border-white/12 rounded-md px-4 py-2 shadow-lg items-center gap-5">
+        {/* Top-Center: FIA Lap Timing, Sector Splits (Desktop view) */}
+        {!touchControlsEnabled && (
+        <div className="hidden lg:flex flex-col items-center gap-2">
+          <div className="flex bg-[#0B0E15]/90 border border-white/12 rounded-md px-4 py-2 shadow-lg items-center gap-5">
             <div>
               <div className="text-[10px] uppercase tracking-widest text-slate-400 flex items-center gap-2">
                 <span>Current Lap</span>
@@ -368,45 +434,12 @@ export const RaceHud: React.FC<RaceHudProps> = ({
               </div>
             </div>
           </div>
-
-          {/* Top Warnings & Stewards Penalties */}
-          {hud.penaltyNotice && hud.phase === 'racing' && (
-            <div
-              data-testid="hud-penalty-notice"
-              className={`px-5 py-2 rounded-md border shadow-xl text-center max-w-md ${
-                hud.penaltyNotice.severity === 'penalty'
-                  ? 'bg-[#B91C1C]/95 border-rose-300/60 text-white'
-                  : 'bg-[#B45309]/95 border-amber-300/60 text-white'
-              }`}
-            >
-              <div className="font-display font-bold text-xs md:text-sm uppercase tracking-widest">
-                {hud.penaltyNotice.title}
-              </div>
-              <div className="text-[11px] text-white/95 mt-0.5">
-                {hud.penaltyNotice.detail}
-              </div>
-            </div>
-          )}
-
-          {hud.wrongWay && hud.phase === 'racing' && (
-            <div className="px-4 py-1.5 bg-amber-600/95 border border-amber-300/60 text-white font-display font-bold text-xs md:text-sm tracking-wider uppercase rounded-md shadow-lg">
-              Wrong Way — Turn Around
-            </div>
-          )}
-
-          {hud.phase === 'racing' && hud.pitPhase === 'in_lane' && (
-            <div
-              data-testid="hud-pit-limiter"
-              className="px-4 py-1.5 bg-amber-500/95 text-slate-950 font-display font-bold text-xs md:text-sm tracking-widest uppercase rounded-md shadow-lg"
-            >
-              Pit Lane · 80 KM/H Limiter · Pull Into Green Pit Box
-            </div>
-          )}
         </div>
+        )}
 
         {/* Top-Right: Utility Icon Buttons & Live Circuit Minimap */}
-        <div className="flex flex-col items-end gap-2.5">
-          <div className="pointer-events-auto flex items-center gap-1.5">
+        <div className="flex flex-col items-end gap-1.5 sm:gap-2.5 shrink-0">
+          <div className="pointer-events-auto flex flex-wrap justify-end items-center gap-1 sm:gap-1.5">
             <button
               type="button"
               tabIndex={-1}
@@ -416,12 +449,31 @@ export const RaceHud: React.FC<RaceHudProps> = ({
               }}
               aria-label={`Switch Camera (${CAMERA_LABELS[hud.cameraMode]})`}
               title={`Switch Camera (${keyCam})`}
-              className="flex items-center gap-1.5 px-2.5 py-2 bg-[#0B0E15]/88 hover:bg-[#171C28] border border-white/15 rounded-md text-xs text-slate-200 transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 px-2 py-1.5 sm:px-2.5 sm:py-2 bg-[#0B0E15]/88 hover:bg-[#171C28] border border-white/15 rounded-md text-xs text-slate-200 transition-colors cursor-pointer"
             >
               <Camera className="w-3.5 h-3.5" aria-hidden="true" />
               <span className="hidden sm:inline whitespace-nowrap">
                 {CAMERA_LABELS[hud.cameraMode]}
               </span>
+            </button>
+
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="toggle-touch-controls"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onToggleTouchControls();
+              }}
+              aria-label={touchControlsEnabled ? 'Hide Touch Driving Controls' : 'Show Touch Driving Controls'}
+              title="Toggle On-Screen Touch Driving Controls"
+              className={`p-1.5 sm:p-2 border rounded-md transition-colors cursor-pointer ${
+                touchControlsEnabled
+                  ? 'bg-[#E10600]/90 border-white/40 text-white'
+                  : 'bg-[#0B0E15]/88 hover:bg-[#171C28] border-white/15 text-slate-200'
+              }`}
+            >
+              <Smartphone className="w-3.5 h-3.5 sm:w-4 sm:h-4" aria-hidden="true" />
             </button>
 
             <button
@@ -433,12 +485,12 @@ export const RaceHud: React.FC<RaceHudProps> = ({
               }}
               aria-label={muted ? 'Unmute Audio' : 'Mute Audio'}
               title="Mute / Unmute (M)"
-              className="p-2 bg-[#0B0E15]/88 hover:bg-[#171C28] border border-white/15 rounded-md text-slate-200 transition-colors cursor-pointer"
+              className="p-1.5 sm:p-2 bg-[#0B0E15]/88 hover:bg-[#171C28] border border-white/15 rounded-md text-slate-200 transition-colors cursor-pointer"
             >
               {muted ? (
-                <VolumeX className="w-4 h-4 text-rose-400" aria-hidden="true" />
+                <VolumeX className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-rose-400" aria-hidden="true" />
               ) : (
-                <Volume2 className="w-4 h-4" aria-hidden="true" />
+                <Volume2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" aria-hidden="true" />
               )}
             </button>
 
@@ -451,10 +503,28 @@ export const RaceHud: React.FC<RaceHudProps> = ({
               }}
               aria-label="Restart Race"
               title="Restart (R)"
-              className="p-2 bg-[#0B0E15]/88 hover:bg-[#171C28] border border-white/15 rounded-md text-slate-200 transition-colors cursor-pointer"
+              className="p-1.5 sm:p-2 bg-[#0B0E15]/88 hover:bg-[#171C28] border border-white/15 rounded-md text-slate-200 transition-colors cursor-pointer"
             >
-              <RotateCcw className="w-4 h-4" aria-hidden="true" />
+              <RotateCcw className="w-3.5 h-3.5 sm:w-4 sm:h-4" aria-hidden="true" />
             </button>
+
+            {isTimedSession && hud.phase === 'racing' && onEndSession && (
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="hud-end-session-btn"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onEndSession();
+                }}
+                aria-label="End Session & View Classification"
+                title="End Session & View Classification"
+                className="flex items-center gap-1 px-2 py-1.5 sm:px-2.5 sm:py-2 bg-emerald-600 hover:bg-emerald-500 border border-emerald-300/40 rounded-md text-[11px] sm:text-xs font-display font-bold uppercase tracking-wider text-white transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Flag className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>End Session</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -465,18 +535,22 @@ export const RaceHud: React.FC<RaceHudProps> = ({
               }}
               aria-label="Pause Race"
               title="Pause (Esc / P)"
-              className="p-2 bg-[#0B0E15]/88 hover:bg-[#171C28] border border-white/15 rounded-md text-slate-200 transition-colors cursor-pointer"
+              className="p-1.5 sm:p-2 bg-[#0B0E15]/88 hover:bg-[#171C28] border border-white/15 rounded-md text-slate-200 transition-colors cursor-pointer"
             >
-              <Pause className="w-4 h-4" aria-hidden="true" />
+              <Pause className="w-3.5 h-3.5 sm:w-4 sm:h-4" aria-hidden="true" />
             </button>
           </div>
 
-          {/* Circuit Minimap */}
-          <div className="bg-[#0B0E15]/82 border border-white/12 rounded-md p-2">
-            <div className="text-[9px] uppercase tracking-widest text-slate-400 text-center mb-1 font-display">
+          {/* Circuit Minimap (Auto-hides on short landscape screens <460px height so horizon stays wide open) */}
+          <div className="hidden [@media(min-height:460px)]:block bg-[#0B0E15]/82 border border-white/12 rounded-md p-1.5 sm:p-2">
+            <div className="hidden sm:block text-[9px] uppercase tracking-widest text-slate-400 text-center mb-1 font-display">
               {hud.trackName}
             </div>
-            <svg width="140" height="140" viewBox="0 0 140 140" aria-label="Track Minimap">
+            <svg
+              viewBox="0 0 140 140"
+              className="w-[68px] h-[68px] sm:w-[140px] sm:h-[140px]"
+              aria-label="Track Minimap"
+            >
               <path
                 d={minimap.pathD}
                 fill="none"
@@ -512,27 +586,64 @@ export const RaceHud: React.FC<RaceHudProps> = ({
         </div>
       </div>
 
-      {/* Center Alerts: Starting Lights Gantry OR Lights Out OR Wrong Way */}
-      <div className="flex flex-col items-center justify-center pointer-events-none">
+      {/* Top Warnings & Stewards Penalties (Non-flow overlay so bottom touch pedals never get pushed down) */}
+      <div className="pointer-events-none fixed inset-x-0 top-[140px] sm:top-16 [@media(max-height:539px)]:top-2 flex flex-col items-center gap-1.5 z-20 px-4">
+        {hud.penaltyNotice && hud.phase === 'racing' && (
+          <div
+            data-testid="hud-penalty-notice"
+            className={`px-3.5 py-1.5 sm:px-5 sm:py-2 rounded-md border shadow-xl text-center max-w-sm ${
+              hud.penaltyNotice.severity === 'penalty'
+                ? 'bg-[#B91C1C]/95 border-rose-300/60 text-white'
+                : 'bg-[#B45309]/95 border-amber-300/60 text-white'
+            }`}
+          >
+            <div className="font-display font-bold text-xs md:text-sm uppercase tracking-widest">
+              {hud.penaltyNotice.title}
+            </div>
+            <div className="text-[11px] text-white/95 mt-0.5">
+              {hud.penaltyNotice.detail}
+            </div>
+          </div>
+        )}
+
+        {hud.wrongWay && hud.phase === 'racing' && (
+          <div className="px-4 py-1.5 bg-amber-600/95 border border-amber-300/60 text-white font-display font-bold text-xs md:text-sm tracking-wider uppercase rounded-md shadow-lg">
+            Wrong Way — Turn Around
+          </div>
+        )}
+
+        {hud.phase === 'racing' && hud.pitPhase === 'in_lane' && (
+          <div
+            data-testid="hud-pit-limiter"
+            className="px-4 py-1.5 bg-amber-500/95 text-slate-950 font-display font-bold text-xs md:text-sm tracking-widest uppercase rounded-md shadow-lg"
+          >
+            Pit Lane · 80 KM/H Limiter · Pull Into Green Pit Box
+          </div>
+        )}
+      </div>
+      </div>
+
+      {/* Center Alerts: Starting Lights Gantry OR Lights Out OR Pit Servicing (Non-flow overlay) */}
+      <div className="pointer-events-none fixed inset-0 flex flex-col items-center justify-center px-4 z-15">
         {hud.phase === 'countdown' && (
-          <div className="bg-[#0B0E15]/95 border border-white/15 rounded-lg px-6 py-4 shadow-2xl">
-            <div className="flex items-center gap-3">
+          <div className="bg-[#0B0E15]/95 border border-white/15 rounded-lg px-5 py-3.5 sm:px-6 sm:py-4 shadow-2xl">
+            <div className="flex items-center gap-2.5 sm:gap-3">
               {[1, 2, 3, 4, 5].map((lightNum) => {
                 const lit = hud.countdownLights >= lightNum;
                 return (
                   <div
                     key={lightNum}
-                    className="flex flex-col gap-1.5 bg-[#161B26] p-2 rounded-sm border border-white/10"
+                    className="flex flex-col gap-1.5 bg-[#161B26] p-1.5 sm:p-2 rounded-sm border border-white/10"
                   >
                     <span
-                      className={`w-5 h-5 rounded-full border ${
+                      className={`w-4 h-4 sm:w-5 sm:h-5 rounded-full border ${
                         lit
                           ? 'bg-red-500 border-red-300 shadow-[0_0_16px_rgba(239,68,68,0.9)]'
                           : 'bg-[#2A0E10] border-white/10'
                       }`}
                     />
                     <span
-                      className={`w-5 h-5 rounded-full border ${
+                      className={`w-4 h-4 sm:w-5 sm:h-5 rounded-full border ${
                         lit
                           ? 'bg-red-500 border-red-300 shadow-[0_0_16px_rgba(239,68,68,0.9)]'
                           : 'bg-[#2A0E10] border-white/10'
@@ -542,14 +653,16 @@ export const RaceHud: React.FC<RaceHudProps> = ({
                 );
               })}
             </div>
-            <div className="text-center text-xs uppercase tracking-widest text-slate-300 mt-2.5 font-display">
-              Hold W / Up to Rev · Wait for Lights Out
+            <div className="text-center text-[11px] sm:text-xs uppercase tracking-widest text-slate-300 mt-2 font-display">
+              {touchControlsEnabled
+                ? 'Hold GAS to Rev · Drag Sky/Track to Look Around'
+                : 'Hold W / Up to Rev · Wait for Lights Out'}
             </div>
           </div>
         )}
 
         {hud.lightsOutFlash && hud.phase === 'racing' && (
-          <div className="px-6 py-2 bg-[#E10600] text-white font-display font-bold text-xl tracking-widest uppercase rounded-md shadow-xl">
+          <div className="px-5 py-1.5 sm:px-6 sm:py-2 bg-[#E10600] text-white font-display font-bold text-base sm:text-xl tracking-widest uppercase rounded-md shadow-xl">
             Lights Out — Away We Go!
           </div>
         )}
@@ -557,14 +670,14 @@ export const RaceHud: React.FC<RaceHudProps> = ({
         {hud.phase === 'racing' && hud.pitPhase === 'servicing' && (
           <div
             data-testid="hud-pit-servicing"
-            className={`mt-2 bg-[#0B0E15]/95 rounded-md px-6 py-3 shadow-2xl min-w-[310px] text-center border ${
+            className={`mt-2 bg-[#0B0E15]/95 rounded-md px-5 py-2.5 sm:px-6 sm:py-3 shadow-2xl min-w-[280px] sm:min-w-[310px] text-center border ${
               hud.pitServiceProgress >= 0.84
                 ? 'border-emerald-400 shadow-emerald-500/20'
                 : 'border-amber-400/70'
             }`}
           >
             <div
-              className={`font-display font-bold text-base uppercase tracking-widest ${
+              className={`font-display font-bold text-sm sm:text-base uppercase tracking-widest ${
                 hud.pitServiceProgress >= 0.84 ? 'text-emerald-400' : 'text-amber-300'
               }`}
             >
@@ -591,14 +704,132 @@ export const RaceHud: React.FC<RaceHudProps> = ({
         )}
       </div>
 
-      {/* Bottom Row: Pit Strategy (Left) + PC MFD Radar/Telemetry/Setup (Center) + Telemetry Cluster (Right) */}
-      <div className="flex items-end justify-between gap-3">
+      {/* Bottom Section: Dedicated Mobile Game Bar + Controls OR Full Desktop Broadcast Telemetry */}
+      {touchControlsEnabled ? (
+        <div className="relative flex flex-col gap-1 pb-[env(safe-area-inset-bottom,0px)] mt-auto">
+          {/* Compact Mobile Telemetry Strip: stacked above controls in portrait, tucked center-bottom in landscape */}
+          <div className="flex flex-col items-center gap-1 sm:pointer-events-none sm:absolute sm:bottom-1 sm:left-1/2 sm:-translate-x-1/2 sm:z-10">
+            {(hud.pitRequested || hud.wrongTyreAlert !== 'none') && hud.phase === 'racing' && (
+              <div className="pointer-events-auto flex items-center gap-1 bg-[#0B0E15]/90 border border-white/15 rounded-md px-2 py-0.5 shadow-lg">
+                {(['soft', 'medium', 'hard', 'inter', 'wet'] as TyreCompound[]).map((comp) => (
+                  <button
+                    key={comp}
+                    type="button"
+                    tabIndex={-1}
+                    onClick={() => onSelectPitCompound(comp)}
+                    className={`px-2 py-0.5 rounded-xs text-[10px] font-display font-bold uppercase cursor-pointer ${
+                      hud.pitNextCompound === comp
+                        ? 'bg-[#E10600] text-white'
+                        : 'bg-white/10 text-slate-300'
+                    }`}
+                  >
+                    {comp[0].toUpperCase()}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div
+              data-testid="mobile-telemetry-bar"
+              className="pointer-events-auto w-full max-w-sm sm:w-auto sm:min-w-[270px] bg-[#0B0E15]/86 border border-white/12 rounded-md px-2.5 py-1 flex items-center justify-between gap-3 text-[11px] shadow-lg"
+            >
+              <div className="flex items-center gap-2">
+                <span className="px-1.5 py-0.5 rounded-xs bg-[#151A26] border border-white/10 font-display font-bold text-amber-400 font-mono-tabular">
+                  G{gearLabel}
+                </span>
+                <span data-testid="hud-speed" className="font-display font-bold text-sm text-white font-mono-tabular">
+                  {hud.speedKmh} <span className="text-[9px] font-sans text-slate-400">KM/H</span>
+                </span>
+                <span data-testid="hud-gear" className="sr-only">
+                  {gearLabel}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2 font-mono-tabular">
+                <span
+                  data-testid="hud-weather-badge"
+                  className={`px-1 py-0.5 rounded-xs font-display font-bold text-[9px] uppercase ${
+                    hud.weatherCondition === 'dry'
+                      ? 'bg-white/5 text-slate-300'
+                      : 'bg-sky-900/90 text-sky-200'
+                  }`}
+                >
+                  {hud.weatherCondition === 'dry' ? 'DRY' : hud.weatherCondition.toUpperCase()}
+                </span>
+                <span
+                  data-testid="hud-track-limits"
+                  className={`text-[10px] font-bold ${
+                    hud.trackLimitWarnings >= 3
+                      ? 'text-rose-400'
+                      : hud.trackLimitWarnings > 0
+                        ? 'text-amber-400'
+                        : 'text-slate-400'
+                  }`}
+                  title="Track Limits"
+                >
+                  TL {Math.min(3, hud.trackLimitWarnings)}/3
+                </span>
+                <span
+                  className={`font-display font-bold uppercase text-[10px] ${
+                    hud.wrongTyreAlert !== 'none' ? 'text-rose-400' : 'text-emerald-300'
+                  }`}
+                >
+                  {hud.tyreCompound.slice(0, 3)} {100 - hud.tyreWearPct}%
+                </span>
+                <span
+                  data-testid="hud-damage-pct"
+                  className={`text-[10px] font-bold ${
+                    hud.damagePct >= 60
+                      ? 'text-rose-400'
+                      : hud.damagePct >= 15
+                        ? 'text-amber-400'
+                        : 'text-slate-300'
+                  }`}
+                >
+                  DMG {hud.damagePct}%
+                </span>
+                {hud.phase === 'racing' && (
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    data-testid="hud-box-btn"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onTogglePit();
+                    }}
+                    className={`px-2 py-0.5 rounded-xs font-display font-bold text-[10px] uppercase tracking-wider cursor-pointer ${
+                      hud.pitRequested || hud.pitPhase !== 'none'
+                        ? 'bg-amber-400 text-slate-950'
+                        : 'bg-white/10 text-white'
+                    }`}
+                  >
+                    {hud.pitRequested ? 'BOX ON' : 'BOX'}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {(hud.phase === 'racing' || hud.phase === 'countdown') && (
+            <TouchDrivingControls
+              onTouchInputChange={onTouchInputChange}
+              onToggleDrs={onToggleDrs}
+              drsAvailable={hud.drsAvailable}
+              drsActive={hud.drsActive}
+              ersPct={hud.ersPct}
+              ersActive={hud.ersActive}
+            />
+          )}
+        </div>
+      ) : (
+      <div className="flex flex-col gap-2">
+      <div className="flex items-end justify-between gap-2 sm:gap-3">
         {/* Bottom-Left: Tyres, Damage & Box Strategy */}
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-1.5 min-w-0 flex-1 max-w-[195px] sm:max-w-none sm:flex-initial">
           {hud.phase === 'racing' && (
-            <div className="pointer-events-auto bg-[#0B0E15]/88 border border-white/12 rounded-md px-3.5 py-2.5 shadow-lg min-w-[280px]">
-              <div className="flex items-center justify-between gap-3 pb-2 border-b border-white/10">
-                <div className="flex items-center gap-2">
+            <div className="pointer-events-auto bg-[#0B0E15]/88 border border-white/12 rounded-md px-2.5 py-2 sm:px-3.5 sm:py-2.5 shadow-lg sm:min-w-[280px]">
+              <div className="flex flex-wrap items-center justify-between gap-1 sm:gap-3 pb-1.5 sm:pb-2 border-b border-white/10">
+                <div className="flex items-center gap-1.5 sm:gap-2">
                   <span
                     className={`w-2.5 h-2.5 rounded-full border border-white/30 ${
                       hud.tyreCompound === 'soft'
@@ -613,12 +844,12 @@ export const RaceHud: React.FC<RaceHudProps> = ({
                     }`}
                     aria-hidden="true"
                   />
-                  <span className="font-display font-bold text-xs uppercase tracking-wider text-white">
-                    {hud.tyreCompound} · {100 - hud.tyreWearPct}% Life
+                  <span className="font-display font-bold text-[11px] sm:text-xs uppercase tracking-wider text-white">
+                    {hud.tyreCompound} · {100 - hud.tyreWearPct}%
                   </span>
                 </div>
-                <span className={`font-mono-tabular text-[11px] ${hud.wrongTyreAlert !== 'none' ? 'text-rose-400 font-bold' : 'text-emerald-400'}`}>
-                  Grip {hud.tyreGripPct}% · {hud.tyreTempC}°C
+                <span className={`font-mono-tabular text-[10px] sm:text-[11px] ${hud.wrongTyreAlert !== 'none' ? 'text-rose-400 font-bold' : 'text-emerald-400'}`}>
+                  {hud.tyreGripPct}% · {hud.tyreTempC}°C
                 </span>
               </div>
 
@@ -679,7 +910,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
                 />
               </div>
 
-              <div className="mt-2.5 flex items-center justify-between gap-2">
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5 sm:gap-2">
                 <button
                   type="button"
                   tabIndex={-1}
@@ -749,7 +980,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
             </div>
           )}
 
-          <div className="text-xs text-slate-300 hud-stroke font-medium">
+          <div className="hidden sm:block text-xs text-slate-300 hud-stroke font-medium">
             {hud.offTrack ? (
               <span className="text-amber-400 font-semibold uppercase tracking-wider">
                 Off Track · Grip Reduced
@@ -988,9 +1219,9 @@ export const RaceHud: React.FC<RaceHudProps> = ({
         )}
 
         {/* Bottom-Right: RPM Bar, Gear, KM/H, DRS, ERS, Slipstream & Temps */}
-        <div className="bg-[#0B0E15]/90 border border-white/12 rounded-md px-4 py-3 min-w-[275px] shadow-lg">
+        <div className="bg-[#0B0E15]/90 border border-white/12 rounded-md px-2.5 py-2 sm:px-4 sm:py-3 min-w-[148px] sm:min-w-[275px] shadow-lg shrink-0">
           {/* 12-LED Shift Light Bar */}
-          <div className="grid grid-cols-12 gap-1 mb-2.5" aria-hidden="true">
+          <div className="grid grid-cols-12 gap-0.5 sm:gap-1 mb-1.5 sm:mb-2.5" aria-hidden="true">
             {Array.from({ length: 12 }).map((_, i) => {
               const on = i < activeLeds;
               const colorClass =
@@ -1038,8 +1269,8 @@ export const RaceHud: React.FC<RaceHudProps> = ({
           </div>
 
           {/* Throttle / Brake Mini Bars + DRS & Tyre */}
-          <div className="mt-2.5 pt-2 border-t border-white/10 flex items-center justify-between gap-3 text-[11px]">
-            <div className="flex items-center gap-1.5 flex-1">
+          <div className="mt-2 pt-1.5 sm:pt-2 border-t border-white/10 flex flex-wrap items-center justify-between gap-1.5 sm:gap-3 text-[10px] sm:text-[11px]">
+            <div className="hidden sm:flex items-center gap-1.5 flex-1">
               <div className="h-1.5 flex-1 bg-white/10 rounded-full overflow-hidden">
                 <div
                   className="h-full bg-rose-500 transition-[width] duration-75"
@@ -1074,7 +1305,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
               ERS {hud.ersPct}%
             </span>
 
-            <span className="font-mono-tabular text-slate-300" title="Tyre Temperature">
+            <span className="hidden sm:inline font-mono-tabular text-slate-300" title="Tyre Temperature">
               {hud.tyreTempC}°C
             </span>
 
@@ -1100,6 +1331,8 @@ export const RaceHud: React.FC<RaceHudProps> = ({
           )}
         </div>
       </div>
+      </div>
+      )}
     </div>
   );
 };

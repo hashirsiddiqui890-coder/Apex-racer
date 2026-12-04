@@ -12,7 +12,14 @@ import { computeAiInput, type AiAgentMeta } from './ai';
 import { RacingAudioEngine } from './audio';
 import { createFormulaCarMesh, type FormulaCarRig } from './carModel';
 import { computePlayerGridSlot } from './championship';
-import { HardwareInputController } from './input';
+import {
+  applyCameraOrbitDelta,
+  computeAspectAwareFov,
+  computeAspectDistanceMultiplier,
+  HardwareInputController,
+  mergeDrivingInputs,
+  type TouchControlState,
+} from './input';
 import {
   createCarPhysicsState,
   resolveCarCollisions,
@@ -24,6 +31,7 @@ import {
   buildSortedStandings,
   computeCelebrationStage,
   computeRaceAwards,
+  finalizeTimedSessionCars,
   finalizeUnfinishedCars,
   type DriverMetaLookup,
 } from './raceState';
@@ -142,6 +150,8 @@ export class GameEngine {
   private activeChampionship: ChampionshipState | null = null;
   private activeRaceLaps = 3;
   private activeRaceWeatherOverride: WeatherMode | null = null;
+  private sessionRemainingSec: number | null = null;
+  private lastQualifiedGridSlot: number | null = null;
 
   private showcaseRig: FormulaCarRig;
   private showcaseAngle = -2.55;
@@ -210,6 +220,16 @@ export class GameEngine {
   private shiftUpPending = false;
   private shiftDownPending = false;
   private drsRequested = false;
+  private touchControl: TouchControlState = { throttle: 0, brake: 0, steer: 0, ersHeld: false };
+
+  private dragPointerId: number | null = null;
+  private dragTouchId: number | null = null;
+  private dragLastX = 0;
+  private dragLastY = 0;
+  private lastCanvasTapMs = 0;
+  private cameraOrbitYaw = 0;
+  private cameraOrbitPitch = 0;
+  private cameraOrbitIdleSec = 0;
 
   private onHudUpdate: (hud: HudSnapshot) => void;
   private onContextLostCallback?: () => void;
@@ -379,7 +399,16 @@ export class GameEngine {
     }
 
     // Event bindings
+    this.renderer.domElement.style.touchAction = 'none';
     this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost);
+    this.renderer.domElement.addEventListener('pointerdown', this.handleCanvasPointerDown);
+    this.renderer.domElement.addEventListener('touchstart', this.handleCanvasTouchStart, { passive: false });
+    this.renderer.domElement.addEventListener('touchmove', this.handleCanvasTouchMove, { passive: false });
+    this.renderer.domElement.addEventListener('touchend', this.handleCanvasTouchEnd, { passive: true });
+    this.renderer.domElement.addEventListener('touchcancel', this.handleCanvasTouchEnd, { passive: true });
+    window.addEventListener('pointermove', this.handleCanvasPointerMove);
+    window.addEventListener('pointerup', this.handleCanvasPointerUp);
+    window.addEventListener('pointercancel', this.handleCanvasPointerUp);
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('pointerdown', this.handleUserGesture, { once: true });
@@ -520,9 +549,17 @@ export class GameEngine {
     this.trackScene.updatePitBoxVisuals(false, 0, this.settings.tyreCompound, stalls[0]);
   }
 
+  private isTimedSession(): boolean {
+    return this.sessionMode === 'free_practice' || this.sessionMode === 'qualifying';
+  }
+
+  public getLastQualifiedGridSlot(): number | null {
+    return this.lastQualifiedGridSlot;
+  }
+
   public startRace(
     mode: RaceSessionMode,
-    options?: { championship?: ChampionshipState | null }
+    options?: { championship?: ChampionshipState | null; playerGridSlot?: number }
   ) {
     this.sessionMode = mode;
     this.activeChampionship = mode === 'championship' ? (options?.championship ?? null) : null;
@@ -534,11 +571,16 @@ export class GameEngine {
     this.setActiveTrack(targetTrackId);
 
     this.activeRaceLaps =
-      mode === 'time_trial'
+      mode === 'time_trial' || mode === 'free_practice'
         ? 0
-        : this.activeChampionship
-          ? this.activeChampionship.config.lapsPerRace
-          : this.settings.totalLaps;
+        : mode === 'qualifying'
+          ? 3
+          : this.activeChampionship
+            ? this.activeChampionship.config.lapsPerRace
+            : this.settings.totalLaps;
+
+    this.sessionRemainingSec =
+      mode === 'free_practice' ? 300 : mode === 'qualifying' ? 180 : null;
 
     this.activeRaceWeatherOverride = this.activeChampionship
       ? this.activeChampionship.config.weatherRule === 'wet_challenge'
@@ -558,11 +600,13 @@ export class GameEngine {
 
     const totalCars = mode === 'time_trial' ? 1 : 8;
     const playerSlot =
-      mode === 'time_trial'
+      mode === 'time_trial' || mode === 'free_practice' || mode === 'qualifying'
         ? 0
-        : this.activeChampionship
-          ? computePlayerGridSlot(this.activeChampionship, totalCars)
-          : 4;
+        : mode === 'quick_race' && typeof options?.playerGridSlot === 'number'
+          ? Math.max(0, Math.min(totalCars - 1, Math.round(options.playerGridSlot)))
+          : this.activeChampionship
+            ? computePlayerGridSlot(this.activeChampionship, totalCars)
+            : 4;
     const rookiesOnly = this.activeChampionship?.config.fieldRule === 'rookies_only';
     const aiSelections =
       mode === 'time_trial'
@@ -598,20 +642,36 @@ export class GameEngine {
       };
       configuredStalls.push(teamColors);
 
+      const isRollingTimed = mode === 'free_practice' || mode === 'qualifying';
       const tf = computeGridTransform(this.activeTrack, slot);
-      const sample = this.activeTrack.samples[tf.sampleIndex];
+      const rollingT = (0.01 - slot * 0.1 + 1) % 1;
+      const rollingSample = isRollingTimed
+        ? sampleTrackAtProgress(this.activeTrack, rollingT)
+        : this.activeTrack.samples[tf.sampleIndex];
+      const rollingLat = slot % 2 === 0 ? -1.8 : 1.8;
+      const spawnX = isRollingTimed ? rollingSample.x + rollingSample.nx * rollingLat : tf.x;
+      const spawnZ = isRollingTimed ? rollingSample.z + rollingSample.nz * rollingLat : tf.z;
+      const spawnYaw = isRollingTimed
+        ? Math.atan2(rollingSample.tx, rollingSample.tz)
+        : tf.heading;
       const id = isPlayer ? 'player' : `ai_${slot}_${entry.driver.id}`;
 
       const physics = createCarPhysicsState({
         id,
         isPlayer,
-        x: tf.x,
-        z: tf.z,
-        yaw: tf.heading,
-        sampleIndex: tf.sampleIndex,
-        trackProgress: sample.t,
+        x: spawnX,
+        z: spawnZ,
+        yaw: spawnYaw,
+        sampleIndex: rollingSample.index,
+        trackProgress: rollingSample.t,
         pitBoxTargetT: getPitStallProgress(this.activeTrack, pitStallIndex),
-        fuelLoadKg: isPlayer ? activeSetup.fuelLoadKg : 42,
+        fuelLoadKg: isPlayer
+          ? mode === 'qualifying'
+            ? Math.min(22, activeSetup.fuelLoadKg)
+            : activeSetup.fuelLoadKg
+          : mode === 'qualifying'
+            ? 16
+            : 42,
         tyreCompound: isPlayer
           ? effectiveWeather === 'rain' &&
             this.settings.tyreCompound !== 'inter' &&
@@ -620,9 +680,19 @@ export class GameEngine {
             : this.settings.tyreCompound
           : effectiveWeather === 'rain'
             ? 'wet'
-            : 'medium',
+            : mode === 'qualifying'
+              ? 'soft'
+              : 'medium',
         performanceMultiplier: 0.99 + (entry.team.performanceRating - 0.9) * 0.25,
       });
+      if (isRollingTimed) {
+        const rollingSpeed = mode === 'qualifying' ? 46 : 40;
+        physics.vx = Math.sin(spawnYaw) * rollingSpeed;
+        physics.vz = Math.cos(spawnYaw) * rollingSpeed;
+        physics.speedMs = rollingSpeed;
+        physics.gear = 4;
+        physics.rpm = 10200;
+      }
 
       const rig = createFormulaCarMesh({
         primaryColor: entry.team.primaryColor,
@@ -732,11 +802,26 @@ export class GameEngine {
     this.trackScene.updatePodiumVisuals(false, 0, []);
     this.updateWeatherState(0, true);
 
-    if (mode === 'time_trial') {
+    if (mode === 'time_trial' || mode === 'free_practice' || mode === 'qualifying') {
       this.phase = 'racing';
       this.countdownLights = -1;
       this.lightsOutFlashTimer = 0;
       this.setStartGantryLights(0);
+      if (mode === 'free_practice') {
+        this.triggerEngineerRadio(
+          'fp1_green',
+          `Green flag for Free Practice, ${this.playerCallsign}. Warm the tyres and dial in your setup.`,
+          `Green flag for Free Practice, ${this.playerCallsign}. Test your balance and tyre life.`,
+          { cooldownSec: 8 }
+        );
+      } else if (mode === 'qualifying') {
+        this.triggerEngineerRadio(
+          'quali_green',
+          `Qualifying is green, ${this.playerCallsign}! Push for Pole — keep all wheels inside the white lines.`,
+          `Green flag for Qualifying, ${this.playerCallsign}. Give it everything for Pole Position.`,
+          { urgent: true, cooldownSec: 8 }
+        );
+      }
     } else {
       this.phase = 'countdown';
       this.countdownStartMs = performance.now();
@@ -748,6 +833,13 @@ export class GameEngine {
 
     this.syncBodyState('playing');
     this.emitHudSnapshot();
+  }
+
+  public endTimedSessionEarly() {
+    if (!this.isTimedSession()) return;
+    if (this.phase === 'racing' || this.phase === 'paused') {
+      this.beginFinishCelebration(false);
+    }
   }
 
   public pauseRace() {
@@ -823,7 +915,35 @@ export class GameEngine {
 
   public setPodiumPhotoCamera(preset: PodiumPhotoCamera) {
     this.photoCamMode = preset;
+    this.cameraOrbitYaw = 0;
+    this.cameraOrbitPitch = 0;
     this.camInitialized = false;
+  }
+
+  public setTouchControls(partial: Partial<TouchControlState>) {
+    if (partial.throttle !== undefined) {
+      this.touchControl.throttle = Math.max(0, Math.min(1, partial.throttle));
+    }
+    if (partial.brake !== undefined) {
+      this.touchControl.brake = Math.max(0, Math.min(1, partial.brake));
+    }
+    if (partial.steer !== undefined) {
+      this.touchControl.steer = Math.max(-1, Math.min(1, partial.steer));
+    }
+    if (partial.ersHeld !== undefined) {
+      this.touchControl.ersHeld = partial.ersHeld;
+    }
+  }
+
+  public toggleDrs() {
+    if (this.phase !== 'racing' && this.phase !== 'countdown') return;
+    this.drsRequested = !this.drsRequested;
+    this.emitHudSnapshot();
+  }
+
+  public resetCameraOrbit() {
+    this.cameraOrbitYaw = 0;
+    this.cameraOrbitPitch = 0;
   }
 
   public captureCleanScreenshotDataUrl(): string | null {
@@ -884,6 +1004,7 @@ export class GameEngine {
     this.phase = 'title';
     this.activeChampionship = null;
     this.activeRaceWeatherOverride = null;
+    this.sessionRemainingSec = null;
     this.countdownLights = 0;
     this.lightsOutFlashTimer = 0;
     this.podiumCutsceneSec = 0;
@@ -919,6 +1040,8 @@ export class GameEngine {
   public cycleCamera(): CameraMode {
     const idx = CAMERA_MODES.indexOf(this.cameraMode);
     this.cameraMode = CAMERA_MODES[(idx + 1) % CAMERA_MODES.length];
+    this.cameraOrbitYaw = 0;
+    this.cameraOrbitPitch = 0;
     this.camInitialized = false;
     this.emitHudSnapshot();
     return this.cameraMode;
@@ -926,6 +1049,8 @@ export class GameEngine {
 
   public setCameraMode(mode: CameraMode) {
     this.cameraMode = mode;
+    this.cameraOrbitYaw = 0;
+    this.cameraOrbitPitch = 0;
     this.camInitialized = false;
     this.emitHudSnapshot();
   }
@@ -1045,23 +1170,115 @@ export class GameEngine {
     const shiftDown = this.shiftDownPending;
     this.shiftUpPending = false;
     this.shiftDownPending = false;
-    const ersRequested =
+    const kbErsHeld =
       this.keysHeld.has(b.ersKey) ||
       this.keysHeld.has('ShiftLeft') ||
       this.keysHeld.has('ShiftRight') ||
-      this.keysHeld.has('KeyV') ||
-      pad.ersHeld;
+      this.keysHeld.has('KeyV');
 
-    return {
-      throttle: Math.max(kbThrottle, pad.throttle),
-      brake: Math.max(kbBrake, pad.brake),
-      steer: Math.abs(pad.steer) > Math.abs(kbSteer) ? pad.steer : kbSteer,
+    return mergeDrivingInputs({
+      kbThrottle,
+      kbBrake,
+      kbSteer,
+      kbErsHeld,
+      pad,
+      touch: this.touchControl,
       drsRequested: this.drsRequested,
-      ersRequested,
       shiftUp,
       shiftDown,
-    };
+    });
   }
+
+  private applyDragDelta(dx: number, dy: number) {
+    this.cameraOrbitIdleSec = 0;
+    if (this.phase === 'title') {
+      this.showcaseAngle -= dx * 0.0095;
+      this.cameraOrbitPitch = THREE.MathUtils.clamp(this.cameraOrbitPitch + dy * 0.006, -0.35, 0.85);
+    } else {
+      const next = applyCameraOrbitDelta(this.cameraOrbitYaw, this.cameraOrbitPitch, dx, dy, 0.0075, 0.005);
+      this.cameraOrbitYaw = next.yawOffset;
+      this.cameraOrbitPitch = next.pitchOffset;
+    }
+  }
+
+  private handleCanvasPointerDown = (e: PointerEvent) => {
+    this.audio.unlock();
+    const now = performance.now();
+    if (now - this.lastCanvasTapMs < 280 && this.phase !== 'title') {
+      this.resetCameraOrbit();
+    }
+    this.lastCanvasTapMs = now;
+    if (this.dragPointerId !== null) return;
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    this.dragPointerId = e.pointerId;
+    this.dragLastX = e.clientX;
+    this.dragLastY = e.clientY;
+    this.cameraOrbitIdleSec = 0;
+    try {
+      this.renderer.domElement.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore capture failure on synthetic events
+    }
+  };
+
+  private handleCanvasPointerMove = (e: PointerEvent) => {
+    if (this.dragPointerId !== e.pointerId) return;
+    const dx = e.clientX - this.dragLastX;
+    const dy = e.clientY - this.dragLastY;
+    this.dragLastX = e.clientX;
+    this.dragLastY = e.clientY;
+    this.applyDragDelta(dx, dy);
+  };
+
+  private handleCanvasPointerUp = (e: PointerEvent) => {
+    if (this.dragPointerId !== e.pointerId) return;
+    this.dragPointerId = null;
+    try {
+      if (this.renderer.domElement.hasPointerCapture(e.pointerId)) {
+        this.renderer.domElement.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore release failure
+    }
+  };
+
+  private handleCanvasTouchStart = (e: TouchEvent) => {
+    this.audio.unlock();
+    if (e.cancelable) e.preventDefault();
+    if (this.dragPointerId !== null || this.dragTouchId !== null) return;
+    const touch = e.changedTouches[0];
+    if (!touch) return;
+    this.dragTouchId = touch.identifier;
+    this.dragLastX = touch.clientX;
+    this.dragLastY = touch.clientY;
+    this.cameraOrbitIdleSec = 0;
+  };
+
+  private handleCanvasTouchMove = (e: TouchEvent) => {
+    if (e.cancelable) e.preventDefault();
+    if (this.dragPointerId !== null || this.dragTouchId === null) return;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (t.identifier === this.dragTouchId) {
+        const dx = t.clientX - this.dragLastX;
+        const dy = t.clientY - this.dragLastY;
+        this.dragLastX = t.clientX;
+        this.dragLastY = t.clientY;
+        this.applyDragDelta(dx, dy);
+        break;
+      }
+    }
+  };
+
+  private handleCanvasTouchEnd = (e: TouchEvent) => {
+    if (this.dragTouchId === null) return;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      if (e.changedTouches[i].identifier === this.dragTouchId) {
+        this.dragTouchId = null;
+        break;
+      }
+    }
+  };
 
   private handleUserGesture = () => {
     this.audio.unlock();
@@ -1214,7 +1431,10 @@ export class GameEngine {
   }
 
   private updateTitleShowcase(dt: number) {
-    this.showcaseAngle += dt * 0.28;
+    if (this.dragPointerId === null && this.dragTouchId === null) {
+      this.showcaseAngle += dt * 0.28;
+      this.cameraOrbitPitch *= Math.exp(-0.8 * dt);
+    }
     const carPos = this.showcaseRig.root.position;
 
     // Subtle idle spin on hero car wheels so showroom feels alive
@@ -1222,19 +1442,28 @@ export class GameEngine {
       w.rotation.x += dt * 0.35;
     }
 
-    const radius = 6.2;
+    const aspect = this.camera.aspect || 1;
+    const isPortrait = aspect < 0.95;
+    const distScale = computeAspectDistanceMultiplier(aspect, 1.44);
+    const radius = 6.2 * distScale;
     const camX = carPos.x + Math.sin(this.showcaseAngle) * radius;
     const camZ = carPos.z + Math.cos(this.showcaseAngle) * radius;
-    const camY = 1.78 + Math.sin(this.showcaseAngle * 0.6) * 0.22;
+    const camY = THREE.MathUtils.clamp(
+      (isPortrait ? 2.45 : 1.78) + Math.sin(this.showcaseAngle * 0.6) * 0.22 + this.cameraOrbitPitch * 1.8,
+      0.7,
+      4.8
+    );
 
-    this.camera.fov = 45;
+    this.camera.fov = computeAspectAwareFov(45, aspect, 60, 90);
     this.camera.updateProjectionMatrix();
     this.camera.position.set(camX, camY, camZ);
 
-    // Offset look target slightly to stage hero car on the right 60%, leaving left calm for menu
+    // On wide desktop screens shift target right for side-by-side menu balance; on portrait center horizontally and raise look target so car sits in clear lower half
+    const rightOffset = isPortrait ? 0 : 1.45;
+    const lookY = isPortrait ? 2.65 : 0.56;
     const rightDirX = Math.cos(this.showcaseAngle);
     const rightDirZ = -Math.sin(this.showcaseAngle);
-    this.camera.lookAt(carPos.x - rightDirX * 1.45, carPos.y + 0.56, carPos.z - rightDirZ * 1.45);
+    this.camera.lookAt(carPos.x - rightDirX * rightOffset, carPos.y + lookY, carPos.z - rightDirZ * rightOffset);
 
     this.sunLight.position.set(carPos.x + 55, 85, carPos.z + 45);
     this.sunLight.target.position.copy(carPos);
@@ -1290,6 +1519,39 @@ export class GameEngine {
     this.photoCamMode = 'auto';
     this.champagneAudioFired = false;
     this.fireworkAudioTimer = 0;
+
+    if (this.isTimedSession()) {
+      finalizeTimedSessionCars(
+        this.cars.map((c) => c.physics),
+        this.activeTrack.totalLength
+      );
+      this.skipToVictoryOverlay = true;
+      this.celebrationSec = 26;
+      this.podiumCutsceneSec = 0;
+      this.slowMoTimer = 0;
+      this.cameraFlashOpacity = 0;
+      this.parcFermeStaged = false;
+      const timedStandings = buildSortedStandings(
+        this.cars.map((c) => c.physics),
+        this.metaMap,
+        this.activeTrack.totalLength,
+        { sortByBestLap: true }
+      );
+      const playerPos = timedStandings.find((s) => s.isPlayer)?.position ?? 1;
+      if (this.sessionMode === 'qualifying' && !retiredCrash) {
+        this.lastQualifiedGridSlot = Math.max(0, playerPos - 1);
+      }
+      const msg =
+        this.sessionMode === 'qualifying'
+          ? playerPos === 1
+            ? `POLE POSITION! P1 on the grid, ${this.playerCallsign}!`
+            : `Qualifying complete — we start P${playerPos} on the grid, ${this.playerCallsign}.`
+          : `Checkered flag on Practice! Fastest rank P${playerPos}, ${this.playerCallsign}.`;
+      this.triggerEngineerRadio('session_end', msg, msg, { urgent: true, cooldownSec: 8 });
+      this.syncBodyState('gameover');
+      this.emitHudSnapshot();
+      return;
+    }
 
     if (retiredCrash) {
       finalizeUnfinishedCars(
@@ -1399,6 +1661,13 @@ export class GameEngine {
     }
 
     if (this.phase === 'racing') {
+      if (this.sessionRemainingSec !== null) {
+        this.sessionRemainingSec = Math.max(0, this.sessionRemainingSec - dt);
+        if (this.sessionRemainingSec <= 0) {
+          this.beginFinishCelebration(false);
+          return;
+        }
+      }
       this.updateWeatherState(dt, false);
     } else {
       this.trackScene.updateWeatherVisuals(
@@ -2167,20 +2436,51 @@ export class GameEngine {
     const shakeX = shake * (Math.random() - 0.5);
     const shakeY = shake * (Math.random() - 0.5);
 
+    if (this.dragPointerId === null && this.dragTouchId === null && this.phase !== 'finished') {
+      this.cameraOrbitIdleSec += dt;
+      if (this.cameraOrbitIdleSec > 2.2) {
+        const recenter = Math.exp(-3.4 * dt);
+        this.cameraOrbitYaw *= recenter;
+        this.cameraOrbitPitch *= recenter;
+      }
+    }
+
+    const orbitYaw = this.cameraOrbitYaw;
+    const orbitPitch = this.cameraOrbitPitch;
+    const viewYaw = p.yaw + orbitYaw;
+    const viewFwdX = Math.sin(viewYaw);
+    const viewFwdZ = Math.cos(viewYaw);
+    const aspect = this.camera.aspect || 1;
+    const distScale = computeAspectDistanceMultiplier(aspect, 1.38);
+
     if (this.phase === 'finished' && (this.celebrationSec >= 5.8 || p.retiredCrash)) {
       const podiumCam = this.trackScene.getPodiumCameraTarget(this.celebrationSec, this.photoCamMode);
+      const dx = (podiumCam.pos.x - podiumCam.look.x) * distScale;
+      const dz = (podiumCam.pos.z - podiumCam.look.z) * distScale;
+      const cosO = Math.cos(orbitYaw);
+      const sinO = Math.sin(orbitYaw);
+      const rotPosX = podiumCam.look.x + dx * cosO - dz * sinO;
+      const rotPosZ = podiumCam.look.z + dx * sinO + dz * cosO;
+      const rotPosY = THREE.MathUtils.clamp(podiumCam.pos.y + orbitPitch * 4.5, 1.1, 16);
+      _vPos.set(rotPosX, rotPosY, rotPosZ);
+
       if (!this.camInitialized) {
-        this.camCurrentPos.copy(podiumCam.pos);
+        this.camCurrentPos.copy(_vPos);
         this.camCurrentLook.copy(podiumCam.look);
         this.camInitialized = true;
       } else {
-        const alpha = 1 - Math.exp(-3.4 * dt);
-        this.camCurrentPos.lerp(podiumCam.pos, alpha);
+        const alpha = 1 - Math.exp(-4.5 * dt);
+        this.camCurrentPos.lerp(_vPos, alpha);
         this.camCurrentLook.lerp(podiumCam.look, alpha);
       }
       this.camera.position.copy(this.camCurrentPos);
       this.camera.lookAt(this.camCurrentLook);
-      this.camera.fov = THREE.MathUtils.clamp(48 + camTweaks.fovOffset * 0.4, 36, 78);
+      this.camera.fov = computeAspectAwareFov(
+        THREE.MathUtils.clamp(48 + camTweaks.fovOffset * 0.4, 36, 78),
+        aspect,
+        62,
+        92
+      );
       this.camera.updateProjectionMatrix();
       return;
     }
@@ -2189,14 +2489,22 @@ export class GameEngine {
       if (p.pitPhase === 'servicing') {
         const rightX = -Math.cos(p.yaw);
         const rightZ = Math.sin(p.yaw);
-        _vPos.set(p.x - rightX * 4.5 + fwdX * 4.2, 2.25, p.z - rightZ * 4.5 + fwdZ * 4.2);
+        _vPos.set(
+          p.x - rightX * 4.5 * distScale + fwdX * 4.2 * distScale,
+          2.25 + (distScale - 1) * 0.6,
+          p.z - rightZ * 4.5 * distScale + fwdZ * 4.2 * distScale
+        );
         _vLook.set(p.x, 0.78, p.z);
       } else {
-        const distBack = camTweaks.chaseDistance + speedRatio * 0.9;
-        const height = camTweaks.chaseHeight + speedRatio * 0.15;
+        const distBack = (camTweaks.chaseDistance + speedRatio * 0.9) * distScale;
+        const height = THREE.MathUtils.clamp(
+          camTweaks.chaseHeight * (1 + (distScale - 1) * 0.45) + speedRatio * 0.15 + orbitPitch * 2.4,
+          0.8,
+          5.6
+        );
         const lookDist = 8 + camTweaks.lookAhead * 8;
-        _vPos.set(p.x - fwdX * distBack, height, p.z - fwdZ * distBack);
-        _vLook.set(p.x + fwdX * lookDist, 0.95, p.z + fwdZ * lookDist);
+        _vPos.set(p.x - viewFwdX * distBack, height, p.z - viewFwdZ * distBack);
+        _vLook.set(p.x + viewFwdX * lookDist, 0.95, p.z + viewFwdZ * lookDist);
       }
 
       if (!this.camInitialized) {
@@ -2216,32 +2524,48 @@ export class GameEngine {
         this.camCurrentPos.z
       );
       this.camera.lookAt(this.camCurrentLook);
-      this.camera.fov =
+      const baseChaseFov =
         p.pitPhase === 'servicing'
           ? 46
           : THREE.MathUtils.clamp(58 + speedRatio * 15 + camTweaks.fovOffset, 42, 92);
+      this.camera.fov = computeAspectAwareFov(baseChaseFov, aspect, p.pitPhase === 'servicing' ? 60 : 68, 98);
       this.camera.updateProjectionMatrix();
     } else if (this.cameraMode === 'cockpit') {
       const eyeY = 0.715 + p.y;
       _vPos.set(p.x + fwdX * 0.08, eyeY, p.z + fwdZ * 0.08);
-      _vLook.set(p.x + fwdX * 20, eyeY - 0.16, p.z + fwdZ * 20);
+      _vLook.set(p.x + viewFwdX * 20, eyeY - 0.16 - orbitPitch * 3.5, p.z + viewFwdZ * 20);
       this.camera.position.set(_vPos.x + shakeX * 0.35, _vPos.y + shakeY * 0.35, _vPos.z);
       this.camera.lookAt(_vLook);
-      this.camera.fov = THREE.MathUtils.clamp(66 + speedRatio * 7 + camTweaks.fovOffset, 48, 94);
+      this.camera.fov = computeAspectAwareFov(
+        THREE.MathUtils.clamp(66 + speedRatio * 7 + camTweaks.fovOffset, 48, 94),
+        aspect,
+        70,
+        100
+      );
       this.camera.updateProjectionMatrix();
     } else if (this.cameraMode === 'tcam') {
       _vPos.set(p.x - fwdX * 0.42, 1.32, p.z - fwdZ * 0.42);
-      _vLook.set(p.x + fwdX * 22, 0.55, p.z + fwdZ * 22);
+      _vLook.set(p.x + viewFwdX * 22, 0.55 - orbitPitch * 3.5, p.z + viewFwdZ * 22);
       this.camera.position.set(_vPos.x + shakeX * 0.5, _vPos.y + shakeY * 0.5, _vPos.z);
       this.camera.lookAt(_vLook);
-      this.camera.fov = THREE.MathUtils.clamp(64 + speedRatio * 10 + camTweaks.fovOffset, 46, 94);
+      this.camera.fov = computeAspectAwareFov(
+        THREE.MathUtils.clamp(64 + speedRatio * 10 + camTweaks.fovOffset, 46, 94),
+        aspect,
+        70,
+        100
+      );
       this.camera.updateProjectionMatrix();
     } else if (this.cameraMode === 'nose') {
       _vPos.set(p.x + fwdX * 2.25, 0.44, p.z + fwdZ * 2.25);
-      _vLook.set(p.x + fwdX * 28, 0.38, p.z + fwdZ * 28);
+      _vLook.set(p.x + viewFwdX * 28, 0.38 - orbitPitch * 3.0, p.z + viewFwdZ * 28);
       this.camera.position.set(_vPos.x + shakeX * 0.4, _vPos.y + shakeY * 0.4, _vPos.z);
       this.camera.lookAt(_vLook);
-      this.camera.fov = THREE.MathUtils.clamp(68 + speedRatio * 12 + camTweaks.fovOffset, 48, 96);
+      this.camera.fov = computeAspectAwareFov(
+        THREE.MathUtils.clamp(68 + speedRatio * 12 + camTweaks.fovOffset, 48, 96),
+        aspect,
+        70,
+        100
+      );
       this.camera.updateProjectionMatrix();
     } else if (this.cameraMode === 'broadcast') {
       const zoneBucket = Math.floor(p.trackProgress * 8) / 8;
@@ -2251,11 +2575,20 @@ export class GameEngine {
         const s = sampleTrackAtProgress(this.activeTrack, anchorProgress);
         this.broadcastCamPos.set(s.x + s.nx * 14.5, 6.2, s.z + s.nz * 14.5);
       }
-      this.camera.position.copy(this.broadcastCamPos);
-      _vLook.set(p.x, 0.65, p.z);
+      this.camera.position.set(
+        this.broadcastCamPos.x + Math.sin(orbitYaw) * 3.5,
+        THREE.MathUtils.clamp(this.broadcastCamPos.y + orbitPitch * 4.0, 2.2, 13.5),
+        this.broadcastCamPos.z + (1 - Math.cos(orbitYaw)) * 3.5
+      );
+      _vLook.set(p.x + Math.sin(orbitYaw) * 2.5, 0.65 - orbitPitch * 1.4, p.z);
       this.camera.lookAt(_vLook);
-      const dist = this.broadcastCamPos.distanceTo(_vLook);
-      this.camera.fov = THREE.MathUtils.clamp(56 - dist * 0.16, 26, 52);
+      const dist = this.camera.position.distanceTo(_vLook);
+      this.camera.fov = computeAspectAwareFov(
+        THREE.MathUtils.clamp(56 - dist * 0.16, 26, 52),
+        aspect,
+        56,
+        86
+      );
       this.camera.updateProjectionMatrix();
     }
     void _vFwd;
@@ -2316,7 +2649,8 @@ export class GameEngine {
         ? buildSortedStandings(
             this.cars.map((c) => c.physics),
             this.metaMap,
-            this.activeTrack.totalLength
+            this.activeTrack.totalLength,
+            { sortByBestLap: this.isTimedSession() }
           )
         : [];
     const playerStanding = standings.find((s) => s.isPlayer);
@@ -2410,6 +2744,8 @@ export class GameEngine {
       sectorTimesMs: player ? [...player.sectorTimesMs] : [null, null, null],
       playerPosition: playerStanding ? playerStanding.position : 1,
       totalCars: this.cars.length,
+      sessionRemainingSec:
+        this.sessionRemainingSec !== null ? Math.ceil(this.sessionRemainingSec) : null,
       standings,
     };
 
@@ -2446,11 +2782,19 @@ export class GameEngine {
     clearTimeout(this.frameId);
     this.telemetryChannel?.close();
     this.resizeObserver.disconnect();
+    window.removeEventListener('pointermove', this.handleCanvasPointerMove);
+    window.removeEventListener('pointerup', this.handleCanvasPointerUp);
+    window.removeEventListener('pointercancel', this.handleCanvasPointerUp);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('pointerdown', this.handleUserGesture);
     window.removeEventListener('blur', this.handleWindowBlur);
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    this.renderer.domElement.removeEventListener('pointerdown', this.handleCanvasPointerDown);
+    this.renderer.domElement.removeEventListener('touchstart', this.handleCanvasTouchStart);
+    this.renderer.domElement.removeEventListener('touchmove', this.handleCanvasTouchMove);
+    this.renderer.domElement.removeEventListener('touchend', this.handleCanvasTouchEnd);
+    this.renderer.domElement.removeEventListener('touchcancel', this.handleCanvasTouchEnd);
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
     this.clearRaceCars();
     this.showcaseRig.dispose();

@@ -45,20 +45,20 @@ export const StartupModeModal: React.FC<StartupModeModalProps> = ({
 }) => {
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center p-4 md:p-8 bg-black/82"
+      className="fixed inset-0 z-40 flex items-center justify-center p-3 sm:p-6 md:p-8 bg-black/82 overflow-y-auto touch-pan-y"
       role="dialog"
       aria-modal="true"
       aria-labelledby="startup-mode-title"
       data-testid="startup-mode-modal"
     >
-      <div className="w-full max-w-3xl bg-[#0F131C] border border-white/15 rounded-lg shadow-2xl overflow-hidden">
-        <div className="px-6 py-5 border-b border-white/10 bg-gradient-to-r from-[#E10600]/20 via-[#11151E] to-[#11151E]">
+      <div className="w-full max-w-3xl max-h-[92dvh] flex flex-col bg-[#0F131C] border border-white/15 rounded-lg shadow-2xl overflow-hidden my-auto">
+        <div className="shrink-0 px-4 py-3.5 sm:px-6 sm:py-5 border-b border-white/10 bg-gradient-to-r from-[#E10600]/20 via-[#11151E] to-[#11151E]">
           <div className="text-[11px] font-display font-bold uppercase tracking-[0.22em] text-[#E10600]">
             Apex Formula GP · 2026 Season Setup
           </div>
           <h2
             id="startup-mode-title"
-            className="font-display font-bold text-2xl md:text-3xl text-white uppercase tracking-wide mt-1"
+            className="font-display font-bold text-xl sm:text-2xl md:text-3xl text-white uppercase tracking-wide mt-0.5 sm:mt-1"
           >
             Choose Your Driving Experience
           </h2>
@@ -67,7 +67,7 @@ export const StartupModeModal: React.FC<StartupModeModalProps> = ({
           </p>
         </div>
 
-        <div className="p-6 space-y-6">
+        <div className="flex-1 overflow-y-auto overscroll-contain touch-pan-y p-4 sm:p-6 space-y-4 sm:space-y-6">
           {/* 3 Experience Mode Cards */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             {EXPERIENCE_MODES.map((m) => {
@@ -177,15 +177,15 @@ export const StartupModeModal: React.FC<StartupModeModalProps> = ({
           </div>
         </div>
 
-        <div className="px-6 py-4 border-t border-white/10 bg-[#0B0E15] flex items-center justify-between gap-4">
+        <div className="shrink-0 px-4 py-3 sm:px-6 sm:py-4 border-t border-white/10 bg-[#0B0E15] flex flex-wrap items-center justify-between gap-3">
           <span className="text-xs text-slate-400">
-            You can switch modes anytime from Settings or the Main Menu.
+            Switch modes anytime in Settings or Main Menu.
           </span>
           <button
             type="button"
             data-testid="startup-mode-confirm"
             onClick={onConfirm}
-            className="px-6 py-2.5 bg-[#E10600] hover:bg-[#F5120C] text-white font-display font-bold text-sm uppercase tracking-wider rounded-md transition-colors cursor-pointer whitespace-nowrap"
+            className="ml-auto px-6 py-2.5 bg-[#E10600] hover:bg-[#F5120C] text-white font-display font-bold text-sm uppercase tracking-wider rounded-md transition-colors cursor-pointer whitespace-nowrap"
           >
             Enter Circuit
           </button>
