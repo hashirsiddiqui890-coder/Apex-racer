@@ -11,6 +11,7 @@ import { ResultsModal } from './components/ResultsModal';
 import { SettingsModal } from './components/SettingsModal';
 import { StartupModeModal } from './components/StartupModeModal';
 import { TitleOverlay } from './components/TitleOverlay';
+import { TrackSelectorModal } from './components/TrackSelectorModal';
 import { applyDynamicShortcutToDocument, loadShortcutPrefs } from './utils/shortcutCustomizer';
 import {
   buildAiGridSelection,
@@ -84,24 +85,16 @@ function loadSavedSettings(): RaceSettings {
         ...DEFAULT_CUSTOM_DRIVER,
         ...(parsed.customDriver ?? {}),
       },
-      trackSetups: {
-        silvervale_gp: {
-          ...DEFAULT_TRACK_SETUPS.silvervale_gp,
-          ...(parsed.trackSetups?.silvervale_gp ?? {}),
+      trackSetups: (Object.keys(DEFAULT_TRACK_SETUPS) as TrackId[]).reduce(
+        (acc, id) => {
+          acc[id] = {
+            ...DEFAULT_TRACK_SETUPS[id],
+            ...(parsed.trackSetups?.[id] ?? {}),
+          };
+          return acc;
         },
-        monza_veloce: {
-          ...DEFAULT_TRACK_SETUPS.monza_veloce,
-          ...(parsed.trackSetups?.monza_veloce ?? {}),
-        },
-        marina_street: {
-          ...DEFAULT_TRACK_SETUPS.marina_street,
-          ...(parsed.trackSetups?.marina_street ?? {}),
-        },
-        ardennes_spa: {
-          ...DEFAULT_TRACK_SETUPS.ardennes_spa,
-          ...(parsed.trackSetups?.ardennes_spa ?? {}),
-        },
-      },
+        {} as Record<TrackId, (typeof DEFAULT_TRACK_SETUPS)[TrackId]>
+      ),
       cameraTweaks: {
         ...DEFAULT_CAMERA_TWEAKS,
         ...(parsed.cameraTweaks ?? {}),
@@ -230,7 +223,7 @@ export default function App() {
   const [settings, setSettings] = useState<RaceSettings>(() => loadSavedSettings());
   const [championship, setChampionship] = useState<ChampionshipState | null>(() => loadSavedChampionship());
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
-  const [activeModal, setActiveModal] = useState<'none' | 'garage' | 'driver' | 'settings' | 'championship'>('none');
+  const [activeModal, setActiveModal] = useState<'none' | 'tracks' | 'garage' | 'driver' | 'settings' | 'championship'>('none');
   const [guideOpen, setGuideOpen] = useState<boolean>(initialGuideTrigger.open);
   const [guideInitialQuery] = useState<string>(initialGuideTrigger.query);
   const [shortcutTrigger, setShortcutTrigger] = useState<number>(0);
@@ -574,6 +567,7 @@ export default function App() {
           shortcutTrigger={shortcutTrigger}
           onStartRace={(mode) => handleStartRace(mode)}
           onOpenChampionship={() => setActiveModal('championship')}
+          onOpenTrackSelector={() => setActiveModal('tracks')}
           onOpenGarage={() => setActiveModal('garage')}
           onOpenDriverCreator={() => setActiveModal('driver')}
           onOpenSettings={() => setActiveModal('settings')}
@@ -605,6 +599,14 @@ export default function App() {
           sessionMode={loadingOverlay.mode === 'race' ? loadingOverlay.sessionMode : 'quick_race'}
           championship={loadingOverlay.mode === 'race' ? loadingOverlay.championship : null}
           onComplete={handleLoadingComplete}
+        />
+      )}
+
+      {hud.phase === 'title' && activeModal === 'tracks' && (
+        <TrackSelectorModal
+          settings={settings}
+          onSelectTrack={(trackId) => handleUpdateSettings({ ...settings, trackId })}
+          onClose={() => setActiveModal('none')}
         />
       )}
 

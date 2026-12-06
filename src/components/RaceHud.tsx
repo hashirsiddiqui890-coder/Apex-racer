@@ -144,9 +144,46 @@ export const RaceHud: React.FC<RaceHudProps> = ({
   const keyMfd = formatKeyLabel(inputBindings?.mfdKey ?? 'Tab');
 
   const closeDangerTarget = hud.radarTargets.find((t) => t.distM < 12);
+  const highSpeedFactor =
+    hud.phase === 'racing' && hud.speedKmh > 235
+      ? Math.min(1, (hud.speedKmh - 235) / 100)
+      : 0;
+  const speedStreakColor = hud.ersActive ? '#38BDF8' : hud.drsActive ? '#34D399' : '#E2E8F0';
 
   return (
     <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-2 [@media(min-height:540px)]:sm:p-4 md:p-5">
+      {/* Peripheral Radial Speed-Lines Overlay above 235 km/h (Zero backdrop-blur, motion-reduce safe) */}
+      {highSpeedFactor > 0.03 && (
+        <svg
+          className="fixed inset-0 w-full h-full pointer-events-none motion-reduce:hidden"
+          viewBox="0 0 1000 1000"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+          style={{ opacity: Number((highSpeedFactor * 0.28).toFixed(3)) }}
+        >
+          {Array.from({ length: 24 }).map((_, i) => {
+            const ang = (i / 24) * Math.PI * 2;
+            const innerR = 395 + (i % 3) * 32;
+            const outerR = 680;
+            const x1 = 500 + Math.cos(ang) * innerR;
+            const y1 = 500 + Math.sin(ang) * innerR;
+            const x2 = 500 + Math.cos(ang) * outerR;
+            const y2 = 500 + Math.sin(ang) * outerR;
+            return (
+              <line
+                key={i}
+                x1={x1.toFixed(1)}
+                y1={y1.toFixed(1)}
+                x2={x2.toFixed(1)}
+                y2={y2.toFixed(1)}
+                stroke={speedStreakColor}
+                strokeWidth={i % 2 === 0 ? '2.2' : '1.3'}
+                strokeLinecap="round"
+              />
+            );
+          })}
+        </svg>
+      )}
       {/* Top Section: Leaderboard/Commentary + FIA Splits + Minimap/Buttons, with top-centered warnings */}
       <div className="flex flex-col gap-1.5">
       <div className="flex items-start justify-between gap-2 sm:gap-4">

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FastForward, Flag, Gauge, Layers, Wind } from 'lucide-react';
 import { resolvePlayerSelection } from '../data/roster2026';
-import { getCircuitById } from '../game/track';
+import { computeTrackSvgPath, getCircuitById } from '../game/track';
 import type {
   ChampionshipState,
   RaceSessionMode,
@@ -85,35 +85,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
   const circuit = useMemo(() => getCircuitById(trackId), [trackId]);
   const { team, driver } = useMemo(() => resolvePlayerSelection(settings), [settings]);
 
-  const trackBlueprint = useMemo(() => {
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minZ = Infinity;
-    let maxZ = -Infinity;
-    for (const s of circuit.samples) {
-      if (s.x < minX) minX = s.x;
-      if (s.x > maxX) maxX = s.x;
-      if (s.z < minZ) minZ = s.z;
-      if (s.z > maxZ) maxZ = s.z;
-    }
-    const pad = 22;
-    const width = maxX - minX + pad * 2;
-    const height = maxZ - minZ + pad * 2;
-    const scale = 152 / Math.max(width, height);
-    const ox = (180 - (maxX - minX) * scale) / 2 - minX * scale;
-    const oz = (160 - (maxZ - minZ) * scale) / 2 - minZ * scale;
-
-    const pts = circuit.samples
-      .filter((_, idx) => idx % 3 === 0)
-      .map((s) => `${(s.x * scale + ox).toFixed(1)},${(s.z * scale + oz).toFixed(1)}`);
-
-    const start = circuit.samples[0];
-    return {
-      pathD: `M ${pts.join(' L ')} Z`,
-      startX: start.x * scale + ox,
-      startZ: start.z * scale + oz,
-    };
-  }, [circuit]);
+  const trackBlueprint = useMemo(() => computeTrackSvgPath(circuit, 180, 160, 22), [circuit]);
 
   const bootStageLabel =
     progress < 35
@@ -232,7 +204,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
               {/* Circuit Blueprint */}
               <div className="flex flex-col justify-between bg-[#0B0E15] border border-white/10 rounded-md p-3 sm:p-5">
                 <div className="flex items-center justify-between text-[11px] sm:text-xs uppercase tracking-widest text-slate-400 font-display font-semibold mb-1 sm:mb-2">
-                  <span>Circuit Blueprint</span>
+                  <span>{circuit.sizeCategory} Circuit · {circuit.timeOfDayLabel}</span>
                   <span className="text-slate-200">{circuit.recommendedDownforce} Aero</span>
                 </div>
                 <div className="flex items-center justify-center py-0.5 sm:py-2">

@@ -12,6 +12,7 @@ import type {
   GearboxMode,
   RaceSettings,
   TrackId,
+  TrackSizeCategory,
   TyreCompound,
 } from '../game/types';
 
@@ -29,10 +30,15 @@ export const GarageModal: React.FC<GarageModalProps> = ({
   onClose,
 }) => {
   const [activeTab, setActiveTab] = useState<'team' | 'setup'>('team');
+  const [trackFilter, setTrackFilter] = useState<'all' | TrackSizeCategory>('all');
   const selectedTeam =
     ROSTER_2026.find((t) => t.id === settings.teamId) ?? ROSTER_2026[0];
   const activeTrackId: TrackId = settings.trackId ?? 'silvervale_gp';
   const activeCircuit = getCircuitById(activeTrackId);
+  const filteredCircuits =
+    trackFilter === 'all'
+      ? CIRCUIT_LIST
+      : CIRCUIT_LIST.filter((c) => c.sizeCategory === trackFilter);
   const currentSetup: CarSetupProfile =
     settings.trackSetups?.[activeTrackId] ?? DEFAULT_TRACK_SETUPS[activeTrackId];
 
@@ -93,7 +99,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
               2026 Teams & Track Setup
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              11 constructors · 4 Grand Prix circuits · Per-track wing, suspension, PSI & fuel tuning
+              11 constructors · 15 Grand Prix circuits · Per-track wing, suspension, PSI & fuel tuning
             </p>
           </div>
 
@@ -356,34 +362,59 @@ export const GarageModal: React.FC<GarageModalProps> = ({
           <div className="flex-1 overflow-y-auto overscroll-contain touch-pan-y p-4 sm:p-6 space-y-5 sm:space-y-6">
             {/* Circuit Selector */}
             <div>
-              <h3 className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2.5">
-                Select Grand Prix Circuit (Saved Per Track)
-              </h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                {CIRCUIT_LIST.map((circuit) => {
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                <h3 className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
+                  Select Grand Prix Circuit (15 Tracks · Saved Per Track)
+                </h3>
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      { id: 'all', label: 'All (15)' },
+                      { id: 'small', label: 'Small (5)' },
+                      { id: 'medium', label: 'Medium (5)' },
+                      { id: 'large', label: 'Large (5)' },
+                    ] as Array<{ id: 'all' | TrackSizeCategory; label: string }>
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setTrackFilter(f.id)}
+                      className={`px-2.5 py-1 rounded-xs text-[11px] font-display font-bold uppercase tracking-wider cursor-pointer ${
+                        trackFilter === f.id
+                          ? 'bg-[#E10600] text-white'
+                          : 'bg-[#151A26] text-slate-300 border border-white/10 hover:text-white'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-[260px] overflow-y-auto overscroll-contain touch-pan-y pr-1">
+                {filteredCircuits.map((circuit) => {
                   const active = circuit.id === activeTrackId;
                   return (
                     <button
                       key={circuit.id}
                       type="button"
                       onClick={() => onUpdateSettings({ ...settings, trackId: circuit.id })}
-                      className={`p-3.5 rounded-md border text-left transition-colors cursor-pointer ${
+                      className={`p-3 rounded-md border text-left transition-colors cursor-pointer ${
                         active
                           ? 'bg-[#1B2232] border-white/60 text-white'
                           : 'bg-[#151A26] border-white/10 text-slate-300 hover:border-white/25'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-display font-bold text-sm flex items-center gap-1.5">
+                        <span className="font-display font-bold text-sm flex items-center gap-1.5 truncate">
                           <MapPin className="w-3.5 h-3.5 text-[#E10600] shrink-0" aria-hidden="true" />
-                          {circuit.shortName}
+                          <span className="truncate">{circuit.shortName}</span>
                         </span>
-                        <span className="text-[10px] font-mono-tabular text-slate-400">
-                          {circuit.country}
+                        <span className="text-[10px] font-display font-bold uppercase text-amber-300 shrink-0">
+                          {circuit.sizeCategory}
                         </span>
                       </div>
                       <div className="text-xs text-slate-400 mt-1">
-                        {(circuit.totalLength / 1000).toFixed(2)} km · {circuit.recommendedDownforce} DF
+                        {(circuit.totalLength / 1000).toFixed(2)} km · {circuit.recommendedDownforce} DF · {circuit.country}
                       </div>
                     </button>
                   );

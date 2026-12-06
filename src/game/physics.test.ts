@@ -859,11 +859,26 @@ test('Random weather schedule can stay dry all race or trigger unpredictable sho
   assert.ok(peak >= 0.65, `Expected heavy storm intensity >= 0.65, got ${peak}`);
 });
 
-test('All 4 circuits are closed loops with valid sectors and grid alignment', async () => {
+test('All 15 circuits are closed non-intersecting loops across Small/Medium/Large with setups', async () => {
   const { CIRCUIT_LIST } = await import('./track');
-  assert.equal(CIRCUIT_LIST.length, 4);
+  const { DEFAULT_TRACK_SETUPS } = await import('../data/roster2026');
+  assert.equal(CIRCUIT_LIST.length, 15);
+
+  const small = CIRCUIT_LIST.filter((c) => c.sizeCategory === 'small');
+  const medium = CIRCUIT_LIST.filter((c) => c.sizeCategory === 'medium');
+  const large = CIRCUIT_LIST.filter((c) => c.sizeCategory === 'large');
+  assert.equal(small.length, 5, 'Expected 5 small circuits');
+  assert.equal(medium.length, 5, 'Expected 5 medium circuits');
+  assert.equal(large.length, 5, 'Expected 5 large circuits');
+
   for (const circuit of CIRCUIT_LIST) {
-    assert.ok(circuit.totalLength > 1200, `${circuit.id} length ${circuit.totalLength} > 1200m`);
+    assert.ok(circuit.totalLength > 1100, `${circuit.id} length ${circuit.totalLength} > 1100m`);
+    if (circuit.sizeCategory === 'small') {
+      assert.ok(circuit.totalLength < 1650, `${circuit.id} small length ${circuit.totalLength} < 1650m`);
+    } else if (circuit.sizeCategory === 'large') {
+      assert.ok(circuit.totalLength > 2100, `${circuit.id} large length ${circuit.totalLength} > 2100m`);
+    }
+
     const first = circuit.samples[0];
     const last = circuit.samples[circuit.sampleCount - 1];
     const gap = Math.hypot(first.x - last.x, first.z - last.z);
@@ -875,6 +890,27 @@ test('All 4 circuits are closed loops with valid sectors and grid alignment', as
     const p8 = computeGridTransform(circuit, 7);
     const closest = findClosestTrackPoint(circuit, p8.x, p8.z);
     assert.ok(Math.abs(closest.lateralOffset) < 4.5, `${circuit.id} P8 grid slot within track asphalt`);
+
+    // Ensure non-adjacent sections never cross or pinch closer than 24m
+    const n = circuit.sampleCount;
+    for (let i = 0; i < n; i += 4) {
+      const a = circuit.samples[i];
+      for (let j = i + 36; j < n; j += 4) {
+        const idxDist = Math.min(j - i, n - (j - i));
+        if (idxDist < 36) continue;
+        const b = circuit.samples[j];
+        const d = Math.hypot(a.x - b.x, a.z - b.z);
+        assert.ok(
+          d >= 24,
+          `${circuit.id} pinch/self-intersection at samples ${i} & ${j}: ${d.toFixed(1)}m < 24m`
+        );
+      }
+    }
+
+    assert.ok(
+      Boolean(DEFAULT_TRACK_SETUPS[circuit.id]),
+      `DEFAULT_TRACK_SETUPS missing setup for ${circuit.id}`
+    );
   }
 });
 

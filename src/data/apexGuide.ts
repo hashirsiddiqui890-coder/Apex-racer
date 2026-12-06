@@ -16,8 +16,9 @@ export const APEX_GUIDE_TOPICS: GuideTopic[] = [
     title: 'Welcome to ApexRacer00 Play Assistant',
     keywords: ['apexracer00', 'help', 'guide', 'start', 'play', 'how to play', 'web'],
     summary:
-      'ApexRacer00 (Apex Formula GP) lets you run full Formula 1 race weekends offline or online: Free Practice, Qualifying Shootout, Grand Prix Races, Time Trials, and Custom Championships.',
+      'ApexRacer00 (Apex Formula GP) lets you race across 15 Small, Medium, and Large circuits with Free Practice, Qualifying Shootout, Grand Prix Races, Time Trials, and Custom Championships.',
     steps: [
+      'Choose from 15 circuits (compact Sprint bowls, classic GP tracks, and floodlit endurance street runs) in Select Track or Garage.',
       'Start with Free Practice (FP1) to learn corner braking points and test tyre compounds & wing setups.',
       'Enter Qualifying (Q1) to set a flying lap and lock in your Pole Position or Top-8 starting grid slot.',
       'Launch the Grand Prix straight from your qualified grid position with pit stops, dynamic rain, DRS, and ERS.',

@@ -32,7 +32,7 @@ export const ChampionshipModal: React.FC<ChampionshipModalProps> = ({
   const [builderMode, setBuilderMode] = useState<boolean>(() => !championship || (!championship.active && championship.completedRounds === 0));
 
   const appendCircuit = (id: TrackId) => {
-    if (config.calendar.length >= 12) return;
+    if (config.calendar.length >= 15) return;
     setConfig((prev) => ({ ...prev, calendar: [...prev.calendar, id] }));
   };
 
@@ -44,8 +44,17 @@ export const ChampionshipModal: React.FC<ChampionshipModalProps> = ({
     }));
   };
 
-  const applySeasonPreset = (preset: 'world_tour' | 'wet_rookies' | 'back_sprint') => {
-    if (preset === 'world_tour') {
+  const applySeasonPreset = (preset: 'world_tour' | 'grand_tour_15' | 'wet_rookies' | 'back_sprint') => {
+    if (preset === 'grand_tour_15') {
+      setConfig({
+        name: '2026 15-Round Grand Tour',
+        calendar: CIRCUIT_LIST.map((c) => c.id),
+        lapsPerRace: 3,
+        gridRule: 'normal',
+        fieldRule: 'all_teams',
+        weatherRule: 'dynamic',
+      });
+    } else if (preset === 'world_tour') {
       setConfig({
         name: '2026 World Championship',
         calendar: ['silvervale_gp', 'monza_veloce', 'marina_street', 'ardennes_spa'],
@@ -57,7 +66,7 @@ export const ChampionshipModal: React.FC<ChampionshipModalProps> = ({
     } else if (preset === 'wet_rookies') {
       setConfig({
         name: 'Wet-Weather Rookies Cup',
-        calendar: ['ardennes_spa', 'silvervale_gp', 'marina_street'],
+        calendar: ['ardennes_spa', 'silvervale_gp', 'marina_street', 'suzuka_s'],
         lapsPerRace: 3,
         gridRule: 'reverse_standings',
         fieldRule: 'rookies_only',
@@ -66,7 +75,7 @@ export const ChampionshipModal: React.FC<ChampionshipModalProps> = ({
     } else {
       setConfig({
         name: 'Last-to-First Challenge',
-        calendar: ['monza_veloce', 'marina_street', 'ardennes_spa', 'silvervale_gp'],
+        calendar: ['monza_veloce', 'vegas_strip', 'ardennes_spa', 'austria_ring'],
         lapsPerRace: 3,
         gridRule: 'back_of_grid',
         fieldRule: 'all_teams',
@@ -219,10 +228,17 @@ export const ChampionshipModal: React.FC<ChampionshipModalProps> = ({
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
+                    onClick={() => applySeasonPreset('grand_tour_15')}
+                    className="px-3 py-1.5 rounded-xs bg-[#151A26] hover:bg-[#1E2536] border border-emerald-400/35 text-xs text-emerald-300 cursor-pointer whitespace-nowrap"
+                  >
+                    15-Round World Tour
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => applySeasonPreset('world_tour')}
                     className="px-3 py-1.5 rounded-xs bg-[#151A26] hover:bg-[#1E2536] border border-white/15 text-xs text-slate-200 cursor-pointer whitespace-nowrap"
                   >
-                    4-Round World Tour
+                    4-Round Sprint Tour
                   </button>
                   <button
                     type="button"
@@ -371,7 +387,7 @@ export const ChampionshipModal: React.FC<ChampionshipModalProps> = ({
                     <Calendar className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
                     Custom Race Calendar ({config.calendar.length} Rounds)
                   </span>
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto overscroll-contain">
                     {CIRCUIT_LIST.map((c) => (
                       <button
                         key={c.id}
@@ -380,7 +396,10 @@ export const ChampionshipModal: React.FC<ChampionshipModalProps> = ({
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xs bg-[#1C2333] hover:bg-[#242D42] border border-white/15 text-[11px] text-slate-200 cursor-pointer whitespace-nowrap"
                       >
                         <Plus className="w-3 h-3 text-emerald-400" aria-hidden="true" />
-                        {c.shortName}
+                        <span>{c.shortName}</span>
+                        <span className="text-[9px] uppercase text-slate-400">
+                          ({c.sizeCategory[0]})
+                        </span>
                       </button>
                     ))}
                   </div>

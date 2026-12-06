@@ -5,10 +5,15 @@ import {
   createBarrierBannerTexture,
   createBrakeBoardTexture,
   createCheckeredFinishTexture,
-  createGrassTexture,
+  createChevronSignTexture,
+  createDrsGantryTexture,
   createGravelTexture,
   createKerbTexture,
+  createPitFacadeTexture,
   createPodiumBannerTexture,
+  createSkyscraperTexture,
+  createStartBridgeTexture,
+  createTerrainTexture,
 } from './textures';
 import {
   computeGridTransform,
@@ -203,7 +208,14 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
-function computeTerrainHeight(track: TrackDefinition, wx: number, wz: number): { height: number; distToTrack: number } {
+function computeTerrainHeight(
+  track: TrackDefinition,
+  wx: number,
+  wz: number,
+  midX: number,
+  midZ: number,
+  trackMaxX: number
+): { height: number; distToTrack: number } {
   let minDistSq = Infinity;
   for (let k = 0; k < track.sampleCount; k += 4) {
     const s = track.samples[k];
@@ -213,18 +225,35 @@ function computeTerrainHeight(track: TrackDefinition, wx: number, wz: number): {
     if (dSq < minDistSq) minDistSq = dSq;
   }
   const dist = Math.sqrt(minDistSq);
+  const isCoastal = track.biome === 'coastal' || track.biome === 'harbor';
+  if (isCoastal && wx > trackMaxX + 54 && dist > 52) {
+    const seaBlend = smoothstep(52, 95, Math.min(wx - trackMaxX, dist));
+    return { height: -0.07 - seaBlend * 3.4, distToTrack: dist };
+  }
+
   // Keep circuit corridor & encircling stadium bowl completely flat
   const blend = smoothstep(50, 178, dist);
   if (blend <= 0.001) {
     return { height: -0.07, distToTrack: dist };
   }
 
+  const hillScale =
+    track.biome === 'alpine'
+      ? 1.55
+      : track.biome === 'forest'
+        ? 1.15
+        : track.biome === 'city_night' || track.biome === 'desert_night'
+          ? 0.35
+          : track.biome === 'sunset'
+            ? 0.65
+            : 1.0;
+
   // Rolling organic hills using multi-frequency harmonic ridge waves
   const n1 = Math.sin(wx * 0.0075) * Math.cos(wz * 0.0068);
   const n2 = Math.sin(wx * 0.014 + 1.2) * Math.sin(wz * 0.013 - 0.7) * 0.55;
   const n3 = Math.cos((wx + wz) * 0.0042) * 0.8;
-  const rawElevation = Math.max(0, 18 + n1 * 18 + n2 * 11 + n3 * 14);
-  const distRamp = smoothstep(320, 780, Math.hypot(wx - 170, wz)) * 22;
+  const rawElevation = Math.max(0, (18 + n1 * 18 + n2 * 11 + n3 * 14) * hillScale);
+  const distRamp = smoothstep(420, 1150, Math.hypot(wx - midX, wz - midZ)) * 22 * hillScale;
 
   return {
     height: -0.07 + blend * (rawElevation + distRamp),
@@ -262,39 +291,87 @@ export function buildTrackScene(
     return item;
   };
 
-  // 1. Atmospheric Sky Dome
+  // Compute bounding box so even 3km circuits sit centered inside lush horizon terrain
+  let trackMinX = Infinity;
+  let trackMaxX = -Infinity;
+  let trackMinZ = Infinity;
+  let trackMaxZ = -Infinity;
+  for (let i = 0; i < track.sampleCount; i++) {
+    const s = track.samples[i];
+    if (s.x < trackMinX) trackMinX = s.x;
+    if (s.x > trackMaxX) trackMaxX = s.x;
+    if (s.z < trackMinZ) trackMinZ = s.z;
+    if (s.z > trackMaxZ) trackMaxZ = s.z;
+  }
+  const midX = (trackMinX + trackMaxX) * 0.5;
+  const midZ = (trackMinZ + trackMaxZ) * 0.5;
+  const terrainSpan = Math.max(2400, trackMaxX - trackMinX + 1400, trackMaxZ - trackMinZ + 1400);
+
+  // 1. Biome-Matched Atmospheric Sky Dome
+  const isNightBiome = track.biome === 'desert_night' || track.biome === 'city_night';
+  const isSunsetBiome = track.biome === 'sunset' || track.biome === 'harbor';
   const sky = new Sky();
-  sky.scale.setScalar(4500);
+  sky.scale.setScalar(5200);
   const skyUniforms = sky.material.uniforms;
-  skyUniforms['turbidity'].value = 3.8;
-  skyUniforms['rayleigh'].value = 1.55;
-  skyUniforms['mieCoefficient'].value = 0.004;
-  skyUniforms['mieDirectionalG'].value = 0.84;
+  skyUniforms['turbidity'].value = isNightBiome ? 1.4 : isSunsetBiome ? 6.8 : 3.6;
+  skyUniforms['rayleigh'].value = isNightBiome ? 0.35 : isSunsetBiome ? 2.85 : 1.5;
+  skyUniforms['mieCoefficient'].value = isNightBiome ? 0.002 : isSunsetBiome ? 0.008 : 0.004;
+  skyUniforms['mieDirectionalG'].value = isSunsetBiome ? 0.88 : 0.84;
   const sunPos = new THREE.Vector3();
-  const phi = THREE.MathUtils.degToRad(90 - 27);
-  const theta = THREE.MathUtils.degToRad(142);
+  const elevDeg =
+    track.biome === 'city_night'
+      ? -3.5
+      : track.biome === 'desert_night'
+        ? -2.2
+        : track.biome === 'sunset'
+          ? 7.5
+          : track.biome === 'harbor'
+            ? 14
+            : track.biome === 'alpine'
+              ? 35
+              : 27;
+  const azimDeg = track.biome === 'sunset' ? 115 : track.biome === 'harbor' ? 128 : 142;
+  const phi = THREE.MathUtils.degToRad(90 - elevDeg);
+  const theta = THREE.MathUtils.degToRad(azimDeg);
   sunPos.setFromSphericalCoords(1, phi, theta);
   skyUniforms['sunPosition'].value.copy(sunPos);
   group.add(sky);
 
-  // 2. Undulating Rolling Hills & Infield Terrain (Vertex-displaced + Vertex-colored)
-  const grassTex = trackDisposable(createGrassTexture(options.maxAnisotropy));
-  const terrainSegs = options.isSoftwareGl ? 84 : 128;
-  const groundGeo = trackDisposable(new THREE.PlaneGeometry(1800, 1800, terrainSegs, terrainSegs));
+  // 2. Biome Terrain & Undulating Hills
+  const terrainTex = trackDisposable(createTerrainTexture(track.biome, options.maxAnisotropy));
+  const terrainSegs = options.isSoftwareGl ? 88 : 136;
+  const groundGeo = trackDisposable(
+    new THREE.PlaneGeometry(terrainSpan, terrainSpan, terrainSegs, terrainSegs)
+  );
   groundGeo.rotateX(-Math.PI / 2);
-  groundGeo.translate(170, 0, 0);
+  groundGeo.translate(midX, 0, midZ);
 
   const posAttr = groundGeo.getAttribute('position') as THREE.BufferAttribute;
   const colors = new Float32Array(posAttr.count * 3);
-  const cInfield = new THREE.Color(0x9cb38d);
-  const cHill = new THREE.Color(0x7c8f6e);
-  const cRidge = new THREE.Color(0x647364);
+  const terrainPalette: Record<
+    TrackDefinition['biome'],
+    { infield: number; hill: number; ridge: number }
+  > = {
+    parkland: { infield: 0x9cb38d, hill: 0x7c8f6e, ridge: 0x647364 },
+    heritage: { infield: 0x8ea780, hill: 0x728668, ridge: 0x5c6d5c },
+    forest: { infield: 0x7e9b70, hill: 0x5a7352, ridge: 0x455943 },
+    alpine: { infield: 0x87a879, hill: 0x677c64, ridge: 0x96a1ae },
+    coastal: { infield: 0xc2b994, hill: 0x9a9c77, ridge: 0x7a8068 },
+    harbor: { infield: 0x7f888f, hill: 0x646e78, ridge: 0x4b5563 },
+    sunset: { infield: 0xc6a982, hill: 0x9c7b59, ridge: 0x6e594c },
+    desert_night: { infield: 0x685a48, hill: 0x4e4234, ridge: 0x3b332b },
+    city_night: { infield: 0x323949, hill: 0x242a38, ridge: 0x1b202d },
+  };
+  const pal = terrainPalette[track.biome];
+  const cInfield = new THREE.Color(pal.infield);
+  const cHill = new THREE.Color(pal.hill);
+  const cRidge = new THREE.Color(pal.ridge);
   const tmpCol = new THREE.Color();
 
   for (let i = 0; i < posAttr.count; i++) {
     const wx = posAttr.getX(i);
     const wz = posAttr.getZ(i);
-    const { height } = computeTerrainHeight(track, wx, wz);
+    const { height } = computeTerrainHeight(track, wx, wz, midX, midZ, trackMaxX);
     posAttr.setY(i, height);
 
     const tHill = smoothstep(1.5, 22, height);
@@ -310,7 +387,7 @@ export function buildTrackScene(
   const groundMat = trackDisposable(
     new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      map: grassTex,
+      map: terrainTex,
       vertexColors: true,
       roughness: 0.93,
       metalness: 0.0,
@@ -319,6 +396,22 @@ export function buildTrackScene(
   const ground = new THREE.Mesh(groundGeo, groundMat);
   ground.receiveShadow = !options.isSoftwareGl;
   group.add(ground);
+
+  // Coastal / Harbor Water Horizon Bay Plane (kept strictly outside circuit bounds)
+  if (track.biome === 'coastal' || track.biome === 'harbor') {
+    const waterGeo = trackDisposable(new THREE.PlaneGeometry(terrainSpan * 0.65, terrainSpan));
+    waterGeo.rotateX(-Math.PI / 2);
+    const waterMat = trackDisposable(
+      new THREE.MeshStandardMaterial({
+        color: track.biome === 'harbor' ? 0x0e4d6c : 0x136f8a,
+        roughness: 0.18,
+        metalness: 0.55,
+      })
+    );
+    const waterMesh = new THREE.Mesh(waterGeo, waterMat);
+    waterMesh.position.set(trackMaxX + 54 + terrainSpan * 0.325, -1.25, midZ);
+    group.add(waterMesh);
+  }
 
   // 3. Textured Gravel & Paved Runoff Strip (y = -0.025)
   const gravelTex = trackDisposable(createGravelTexture(options.maxAnisotropy));
@@ -371,13 +464,13 @@ export function buildTrackScene(
   trackMesh.receiveShadow = !options.isSoftwareGl;
   group.add(trackMesh);
 
-  // 5. Apex Red/White Kerbs (y = 0.012)
+  // 5. Sculpted 3D Beveled Apex Red/White Kerbs (y = 0.012 inner -> 0.044 outer lip)
   const kerbTex = trackDisposable(createKerbTexture(options.maxAnisotropy));
   const kerbMat = trackDisposable(
     new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: kerbTex,
-      roughness: 0.65,
+      roughness: 0.62,
       metalness: 0.05,
       polygonOffset: true,
       polygonOffsetFactor: -1,
@@ -390,10 +483,11 @@ export function buildTrackScene(
   const kerbGeoLeft = trackDisposable(
     buildRibbonGeometry(
       track,
-      (i) => -track.samples[i].halfWidth - 1.05,
+      (i) => -track.samples[i].halfWidth - 1.08,
       (i) => -track.samples[i].halfWidth + 0.15,
-      0.012,
-      4.2
+      0.042,
+      4.2,
+      -0.03
     )
   );
   // Continuous right kerb outside Pit Lane entry/exit
@@ -407,10 +501,10 @@ export function buildTrackScene(
       buildRibbonGeometry(
         track,
         (i) => track.samples[i].halfWidth - 0.15,
-        (i) => track.samples[i].halfWidth + 1.05,
+        (i) => track.samples[i].halfWidth + 1.08,
         0.012,
         4.2,
-        0,
+        0.03,
         kStart,
         kEnd
       )
@@ -1402,9 +1496,32 @@ export function buildTrackScene(
   bridgeBeam.castShadow = !options.isSoftwareGl;
   gantryGroup.add(bridgeBeam);
 
-  const bridgeBanner = new THREE.Mesh(new THREE.BoxGeometry(16.4, 0.48, 1.42), gantryRedMat);
-  bridgeBanner.position.set(0, 7.8, 0);
+  const bridgeBannerTex = trackDisposable(createStartBridgeTexture(options.maxAnisotropy));
+  const bridgeBannerMat = trackDisposable(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: bridgeBannerTex,
+      emissive: 0xffffff,
+      emissiveMap: bridgeBannerTex,
+      emissiveIntensity: isNightBiome ? 0.55 : 0.28,
+      roughness: 0.34,
+    })
+  );
+  const bridgeBanner = new THREE.Mesh(new THREE.BoxGeometry(19.2, 1.55, 1.42), bridgeBannerMat);
+  bridgeBanner.position.set(0, 7.55, 0);
   gantryGroup.add(bridgeBanner);
+
+  const gantrySoffitLedMat = trackDisposable(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      emissive: 0xe0f2fe,
+      emissiveIntensity: isNightBiome ? 1.8 : 0.75,
+      roughness: 0.2,
+    })
+  );
+  const gantrySoffitStrip = new THREE.Mesh(new THREE.BoxGeometry(17.6, 0.08, 0.35), gantrySoffitLedMat);
+  gantrySoffitStrip.position.set(0, 6.54, 0);
+  gantryGroup.add(gantrySoffitStrip);
 
   const startLightMaterials: THREE.MeshStandardMaterial[] = [];
   const podHousingGeo = trackDisposable(new THREE.BoxGeometry(0.68, 1.1, 0.45));
@@ -1414,7 +1531,7 @@ export function buildTrackScene(
   for (let i = 0; i < 5; i++) {
     const xOffset = (i - 2) * 1.15;
     const housing = new THREE.Mesh(podHousingGeo, gantrySteelMat);
-    housing.position.set(xOffset, 6.0, -0.45);
+    housing.position.set(xOffset, 5.9, -0.45);
     gantryGroup.add(housing);
 
     const lightMat = trackDisposable(
@@ -1429,7 +1546,7 @@ export function buildTrackScene(
 
     for (const dy of [-0.25, 0.22]) {
       const bulb = new THREE.Mesh(lightBulbGeo, lightMat);
-      bulb.position.set(xOffset, 6.0 + dy, -0.68);
+      bulb.position.set(xOffset, 5.9 + dy, -0.68);
       gantryGroup.add(bulb);
     }
   }
@@ -1438,14 +1555,25 @@ export function buildTrackScene(
   const concreteMat = trackDisposable(
     new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.85, metalness: 0.08 })
   );
+  const pitFacadeTex = trackDisposable(createPitFacadeTexture(options.maxAnisotropy));
+  const pitBuildingMat = trackDisposable(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: pitFacadeTex,
+      roughness: 0.56,
+      metalness: 0.28,
+    })
+  );
   const darkStepMat = trackDisposable(
     new THREE.MeshStandardMaterial({ color: 0x1e2532, roughness: 0.82, metalness: 0.12 })
   );
   const glassFacadeMat = trackDisposable(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshPhysicalMaterial({
       color: 0x0f172a,
-      metalness: 0.65,
-      roughness: 0.18,
+      metalness: 0.72,
+      roughness: 0.12,
+      clearcoat: 0.9,
+      envMapIntensity: 1.5,
     })
   );
   const floodLightGlowMat = trackDisposable(
@@ -1463,7 +1591,7 @@ export function buildTrackScene(
   group.add(paddockGroup);
 
   // Pit Building Complex (right side of main straight, X = -25, centered over all 8 team pit stalls)
-  const pitBuilding = new THREE.Mesh(new THREE.BoxGeometry(10, 8.8, 118), concreteMat);
+  const pitBuilding = new THREE.Mesh(new THREE.BoxGeometry(10, 8.8, 118), pitBuildingMat);
   pitBuilding.position.set(-25, 4.4, -2.3);
   pitBuilding.castShadow = !options.isSoftwareGl;
   pitBuilding.receiveShadow = !options.isSoftwareGl;
@@ -1472,6 +1600,33 @@ export function buildTrackScene(
   const pitGlass = new THREE.Mesh(new THREE.BoxGeometry(0.45, 3.4, 112), glassFacadeMat);
   pitGlass.position.set(-19.85, 6.0, -2.3);
   paddockGroup.add(pitGlass);
+
+  // Architectural aluminum mullions & glowing canopy overhang strip along Paddock Hospitality Deck
+  const mullionGeo = trackDisposable(new THREE.BoxGeometry(0.54, 3.6, 0.18));
+  const mullionMat = trackDisposable(
+    new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.78, roughness: 0.28 })
+  );
+  for (let mz = -56; mz <= 52; mz += 12) {
+    const mullion = new THREE.Mesh(mullionGeo, mullionMat);
+    mullion.position.set(-19.8, 6.0, mz);
+    paddockGroup.add(mullion);
+  }
+
+  const pitCanopy = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.18, 118), gantrySteelMat);
+  pitCanopy.position.set(-18.6, 4.45, -2.3);
+  paddockGroup.add(pitCanopy);
+
+  const pitCanopyLedMat = trackDisposable(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      emissive: 0xe0f2fe,
+      emissiveIntensity: isNightBiome ? 1.55 : 0.75,
+      roughness: 0.2,
+    })
+  );
+  const pitCanopyStrip = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 116), pitCanopyLedMat);
+  pitCanopyStrip.position.set(-17.1, 4.35, -2.3);
+  paddockGroup.add(pitCanopyStrip);
 
   const pitRoofTrim = new THREE.Mesh(new THREE.BoxGeometry(12.6, 0.65, 120), gantryRedMat);
   pitRoofTrim.position.set(-24.2, 9.0, -2.3);
@@ -1942,6 +2097,25 @@ export function buildTrackScene(
     const pylonHeadInst = new THREE.InstancedMesh(pylonHeadGeo, gantrySteelMat, pylons.length);
     const pylonFaceGeo = trackDisposable(new THREE.BoxGeometry(0.14, 1.8, 4.2));
     const pylonFaceInst = new THREE.InstancedMesh(pylonFaceGeo, floodLightGlowMat, pylons.length);
+    const hasLightBeams = isNightBiome || isSunsetBiome;
+    const beamConeGeo = hasLightBeams
+      ? trackDisposable(new THREE.ConeGeometry(14, 34, 14, 1, true))
+      : null;
+    const beamConeMat = hasLightBeams
+      ? trackDisposable(
+          new THREE.MeshBasicMaterial({
+            color: isNightBiome ? 0xe0f2fe : 0xfde68a,
+            transparent: true,
+            opacity: isNightBiome ? 0.055 : 0.032,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+          })
+        )
+      : null;
+    const pylonBeamInst =
+      beamConeGeo && beamConeMat
+        ? new THREE.InstancedMesh(beamConeGeo, beamConeMat, pylons.length)
+        : null;
 
     for (let i = 0; i < pylons.length; i++) {
       const p = pylons[i];
@@ -1963,6 +2137,14 @@ export function buildTrackScene(
       dummy.rotation.set(0, p.yaw, 0.25);
       dummy.updateMatrix();
       pylonFaceInst.setMatrixAt(i, dummy.matrix);
+
+      if (pylonBeamInst) {
+        dummy.position.set(p.x - 6.8 * cosY, 9.8, p.z + 6.8 * sinY);
+        dummy.rotation.set(0, p.yaw, -0.35);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        pylonBeamInst.setMatrixAt(i, dummy.matrix);
+      }
     }
     pylonPoleInst.instanceMatrix.needsUpdate = true;
     pylonHeadInst.instanceMatrix.needsUpdate = true;
@@ -1971,6 +2153,11 @@ export function buildTrackScene(
     pylonHeadInst.computeBoundingSphere();
     pylonFaceInst.computeBoundingSphere();
     group.add(pylonPoleInst, pylonHeadInst, pylonFaceInst);
+    if (pylonBeamInst) {
+      pylonBeamInst.instanceMatrix.needsUpdate = true;
+      pylonBeamInst.computeBoundingSphere();
+      group.add(pylonBeamInst);
+    }
   }
 
   // InstancedMesh 3D Stadium Audience (GPU-Animated Cheer & Flags: 0 CPU Loop Overhead!)
@@ -2096,55 +2283,272 @@ export function buildTrackScene(
     group.add(boardGroup);
   }
 
-  // 11. Multi-Cluster Organic Foliage Trees (3 overlapping rounded canopy clusters per tree!)
-  const maxTrees = 140;
-  const trunkGeo = trackDisposable(new THREE.CylinderGeometry(0.24, 0.44, 3.6, 7));
-  const trunkMat = trackDisposable(new THREE.MeshStandardMaterial({ color: 0x4b3626, roughness: 0.92 }));
-  const canopyGeo = trackDisposable(new THREE.IcosahedronGeometry(2.35, 1));
-  const canopyMat = trackDisposable(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88 }));
+  // 10b. Overhead DRS Zone Gantries & Corner FIA Marshal LED Light Panels
+  const drsBannerTex = trackDisposable(createDrsGantryTexture(options.maxAnisotropy));
+  const drsBannerMat = trackDisposable(
+    new THREE.MeshStandardMaterial({
+      map: drsBannerTex,
+      emissive: 0xffffff,
+      emissiveMap: drsBannerTex,
+      emissiveIntensity: isNightBiome ? 0.52 : 0.25,
+      roughness: 0.35,
+    })
+  );
+  for (const dz of track.drsZones) {
+    if (dz.startT <= 0.14 || dz.startT >= 0.88) continue;
+    const s = sampleTrackAtProgress(track, dz.startT);
+    const drsArch = new THREE.Group();
+    drsArch.position.set(s.x, 0, s.z);
+    drsArch.rotation.y = Math.atan2(s.tx, s.tz);
 
+    const span = s.halfWidth * 2 + 5.6;
+    const colGeo = trackDisposable(new THREE.BoxGeometry(0.48, 6.2, 0.48));
+    for (const side of [-1, 1] as const) {
+      const pillar = new THREE.Mesh(colGeo, gantrySteelMat);
+      pillar.position.set(side * (span * 0.5), 3.1, 0);
+      drsArch.add(pillar);
+    }
+    const truss = new THREE.Mesh(
+      trackDisposable(new THREE.BoxGeometry(span + 0.8, 0.55, 0.72)),
+      gantrySteelMat
+    );
+    truss.position.set(0, 6.35, 0);
+    drsArch.add(truss);
+
+    const board = new THREE.Mesh(
+      trackDisposable(new THREE.BoxGeometry(span - 1.6, 1.35, 0.24)),
+      drsBannerMat
+    );
+    board.position.set(0, 5.55, 0);
+    drsArch.add(board);
+    group.add(drsArch);
+  }
+
+  // Trackside FIA Marshal LED Flag Panels along major corners
+  const marshalPanelMat = trackDisposable(
+    new THREE.MeshStandardMaterial({
+      color: 0x052e16,
+      emissive: 0x22c55e,
+      emissiveIntensity: isNightBiome ? 1.85 : 1.15,
+      roughness: 0.2,
+    })
+  );
+  const marshalHousingGeo = trackDisposable(new THREE.BoxGeometry(0.95, 0.95, 0.18));
+  const marshalFaceGeo = trackDisposable(new THREE.PlaneGeometry(0.76, 0.76));
+  const marshalPoleGeo = trackDisposable(new THREE.CylinderGeometry(0.06, 0.08, 2.2, 6));
+  const marshalSamples: Array<{ x: number; z: number; yaw: number }> = [];
+  for (let i = 10; i < track.sampleCount - 10; i += 14) {
+    const s = track.samples[i];
+    if (Math.abs(s.curvature) < 0.004 || isPitCorridorProgress(s.t)) continue;
+    const outerSide = s.curvature > 0 ? -1 : 1;
+    marshalSamples.push({
+      x: s.x + s.nx * outerSide * (s.halfWidth + 4.4),
+      z: s.z + s.nz * outerSide * (s.halfWidth + 4.4),
+      yaw: Math.atan2(s.tx, s.tz),
+    });
+  }
+  if (marshalSamples.length > 0) {
+    const mPoleInst = new THREE.InstancedMesh(marshalPoleGeo, postMat, marshalSamples.length);
+    const mBoxInst = new THREE.InstancedMesh(marshalHousingGeo, gantrySteelMat, marshalSamples.length);
+    const mLedInst = new THREE.InstancedMesh(marshalFaceGeo, marshalPanelMat, marshalSamples.length);
+    for (let i = 0; i < marshalSamples.length; i++) {
+      const m = marshalSamples[i];
+      dummy.position.set(m.x, 1.1, m.z);
+      dummy.rotation.set(0, m.yaw, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      mPoleInst.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(m.x, 2.25, m.z);
+      dummy.updateMatrix();
+      mBoxInst.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(m.x - Math.sin(m.yaw) * 0.1, 2.25, m.z - Math.cos(m.yaw) * 0.1);
+      dummy.rotation.set(0, m.yaw + Math.PI, 0);
+      dummy.updateMatrix();
+      mLedInst.setMatrixAt(i, dummy.matrix);
+    }
+    mPoleInst.instanceMatrix.needsUpdate = true;
+    mBoxInst.instanceMatrix.needsUpdate = true;
+    mLedInst.instanceMatrix.needsUpdate = true;
+    group.add(mPoleInst, mBoxInst, mLedInst);
+  }
+
+  // Sharp Corner Directional Chevron Boards (high-contrast yellow/black safety guides on outer corner barriers)
+  const chevronTexL = trackDisposable(createChevronSignTexture(false));
+  const chevronTexR = trackDisposable(createChevronSignTexture(true));
+  const chevronMatL = trackDisposable(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: chevronTexL,
+      emissive: 0xffffff,
+      emissiveMap: chevronTexL,
+      emissiveIntensity: isNightBiome ? 0.55 : 0.15,
+      roughness: 0.35,
+    })
+  );
+  const chevronMatR = trackDisposable(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: chevronTexR,
+      emissive: 0xffffff,
+      emissiveMap: chevronTexR,
+      emissiveIntensity: isNightBiome ? 0.55 : 0.15,
+      roughness: 0.35,
+    })
+  );
+  const chevronBoardGeo = trackDisposable(new THREE.BoxGeometry(1.4, 1.4, 0.12));
+  const leftChevrons: Array<{ x: number; z: number; yaw: number }> = [];
+  const rightChevrons: Array<{ x: number; z: number; yaw: number }> = [];
+  for (let i = 12; i < track.sampleCount - 12; i += 6) {
+    const s = track.samples[i];
+    if (Math.abs(s.curvature) < 0.0105 || isPitCorridorProgress(s.t)) continue;
+    const outerSide = s.curvature > 0 ? -1 : 1;
+    const targetArr = s.curvature > 0 ? rightChevrons : leftChevrons;
+    targetArr.push({
+      x: s.x + s.nx * outerSide * (s.halfWidth + 5.8),
+      z: s.z + s.nz * outerSide * (s.halfWidth + 5.8),
+      yaw: Math.atan2(s.tx, s.tz),
+    });
+  }
+  const addChevronGroup = (items: Array<{ x: number; z: number; yaw: number }>, mat: THREE.MeshStandardMaterial) => {
+    if (items.length === 0) return;
+    const cInst = new THREE.InstancedMesh(chevronBoardGeo, mat, items.length);
+    const pInst = new THREE.InstancedMesh(marshalPoleGeo, postMat, items.length);
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      dummy.position.set(it.x, 1.1, it.z);
+      dummy.rotation.set(0, it.yaw, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      pInst.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(it.x, 1.95, it.z);
+      dummy.updateMatrix();
+      cInst.setMatrixAt(i, dummy.matrix);
+    }
+    pInst.instanceMatrix.needsUpdate = true;
+    cInst.instanceMatrix.needsUpdate = true;
+    group.add(pInst, cInst);
+  };
+  addChevronGroup(leftChevrons, chevronMatL);
+  addChevronGroup(rightChevrons, chevronMatR);
+
+  // 11. Biome-Matched Environmental Scenery (Pine Conifers, Coastal Palms, Broadleaf Trees & Skyline Towers)
+  const isPineBiome = track.biome === 'alpine' || track.biome === 'forest';
+  const isPalmBiome = track.biome === 'coastal' || track.biome === 'harbor' || track.biome === 'desert_night';
+  const hasSkyline =
+    track.biome === 'city_night' ||
+    track.biome === 'desert_night' ||
+    track.biome === 'harbor' ||
+    track.biome === 'sunset';
+
+  const maxTrees = isPalmBiome ? 96 : 150;
+  const trunkGeo = trackDisposable(
+    isPalmBiome
+      ? new THREE.CylinderGeometry(0.18, 0.34, 6.2, 7)
+      : new THREE.CylinderGeometry(0.24, 0.44, 3.6, 7)
+  );
+  const trunkMat = trackDisposable(
+    new THREE.MeshStandardMaterial({ color: isPalmBiome ? 0x6b5344 : 0x4b3626, roughness: 0.92 })
+  );
+  const canopyGeo = trackDisposable(
+    isPineBiome
+      ? new THREE.ConeGeometry(2.3, 4.6, 8)
+      : isPalmBiome
+        ? new THREE.BoxGeometry(2.6, 0.22, 0.72)
+        : new THREE.IcosahedronGeometry(2.35, 1)
+  );
+  const canopyMat = trackDisposable(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.86 }));
+
+  const clustersPerTree = isPalmBiome ? 5 : 3;
   const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, maxTrees);
-  const canopyInst = new THREE.InstancedMesh(canopyGeo, canopyMat, maxTrees * 3);
+  const canopyInst = new THREE.InstancedMesh(canopyGeo, canopyMat, maxTrees * clustersPerTree);
 
   let placed = 0;
   let canopyIdx = 0;
-  for (let idx = 0; idx < maxTrees * 3 && placed < maxTrees; idx++) {
-    const sample = track.samples[(idx * 5) % track.sampleCount];
+  const sampleStep = Math.max(2, Math.floor(track.sampleCount / 110));
+  for (let idx = 0; idx < maxTrees * 4 && placed < maxTrees; idx++) {
+    const sample = track.samples[(idx * sampleStep) % track.sampleCount];
     const side = idx % 2 === 0 ? 1 : -1;
-    const distFromCenter = 36 + ((idx * 19) % 72);
+    const distFromCenter = 38 + ((idx * 23) % 86);
     const tx = sample.x + sample.nx * side * distFromCenter;
     const tz = sample.z + sample.nz * side * distFromCenter;
 
-    const { height: groundY, distToTrack } = computeTerrainHeight(track, tx, tz);
-    if (distToTrack < 44) continue;
+    const { height: groundY, distToTrack } = computeTerrainHeight(
+      track,
+      tx,
+      tz,
+      midX,
+      midZ,
+      trackMaxX
+    );
+    if (distToTrack < 44 || groundY < -0.5) continue;
 
-    const scale = 0.85 + ((placed * 37) % 45) / 100;
+    const scale = 0.85 + ((placed * 37) % 48) / 100;
     const rotY = (placed * 1.37) % (Math.PI * 2);
 
-    dummy.position.set(tx, groundY + 1.8 * scale, tz);
-    dummy.rotation.set(0, rotY, 0);
+    dummy.position.set(tx, groundY + (isPalmBiome ? 3.1 : 1.8) * scale, tz);
+    dummy.rotation.set(isPalmBiome ? ((placed % 3) - 1) * 0.06 : 0, rotY, 0);
     dummy.scale.set(scale, scale, scale);
     dummy.updateMatrix();
     trunkInst.setMatrixAt(placed, dummy.matrix);
 
-    // 3 overlapping organic foliage clusters
-    const offsets = [
-      { dx: 0, dy: 4.5, dz: 0, sx: 1.05, sy: 0.95 },
-      { dx: 1.1, dy: 3.7, dz: 0.7, sx: 0.78, sy: 0.75 },
-      { dx: -1.0, dy: 3.9, dz: -0.6, sx: 0.82, sy: 0.76 },
-    ];
-    for (let c = 0; c < offsets.length; c++) {
-      const o = offsets[c];
-      dummy.position.set(tx + o.dx * scale, groundY + o.dy * scale, tz + o.dz * scale);
-      dummy.rotation.set(c * 0.4, rotY + c * 1.1, 0);
-      dummy.scale.set(scale * o.sx, scale * o.sy, scale * o.sx);
-      dummy.updateMatrix();
-      canopyInst.setMatrixAt(canopyIdx, dummy.matrix);
-
-      const gTone = 0.24 + ((placed * 11 + c * 7) % 15) / 100;
-      cTmp.setRGB(0.11 + (c * 0.02), gTone, 0.12);
-      canopyInst.setColorAt(canopyIdx, cTmp);
-      canopyIdx++;
+    if (isPalmBiome) {
+      for (let f = 0; f < 5; f++) {
+        const ang = rotY + (f * Math.PI * 2) / 5;
+        dummy.position.set(
+          tx + Math.cos(ang) * 0.8 * scale,
+          groundY + 6.0 * scale,
+          tz + Math.sin(ang) * 0.8 * scale
+        );
+        dummy.rotation.set(0.28, -ang, -0.32);
+        dummy.scale.set(scale, scale, scale);
+        dummy.updateMatrix();
+        canopyInst.setMatrixAt(canopyIdx, dummy.matrix);
+        cTmp.setRGB(0.16, 0.36 + (f % 3) * 0.05, 0.14);
+        canopyInst.setColorAt(canopyIdx, cTmp);
+        canopyIdx++;
+      }
+    } else if (isPineBiome) {
+      const tiers = [
+        { dy: 3.8, sx: 1.08, sy: 0.92 },
+        { dy: 5.5, sx: 0.82, sy: 0.85 },
+        { dy: 7.0, sx: 0.56, sy: 0.72 },
+      ];
+      for (let c = 0; c < tiers.length; c++) {
+        const t = tiers[c];
+        dummy.position.set(tx, groundY + t.dy * scale, tz);
+        dummy.rotation.set(0, rotY + c * 0.7, 0);
+        dummy.scale.set(scale * t.sx, scale * t.sy, scale * t.sx);
+        dummy.updateMatrix();
+        canopyInst.setMatrixAt(canopyIdx, dummy.matrix);
+        cTmp.setRGB(0.08 + c * 0.02, 0.24 + ((placed + c) % 5) * 0.03, 0.12);
+        canopyInst.setColorAt(canopyIdx, cTmp);
+        canopyIdx++;
+      }
+    } else {
+      const offsets = [
+        { dx: 0, dy: 4.5, dz: 0, sx: 1.05, sy: 0.95 },
+        { dx: 1.1, dy: 3.7, dz: 0.7, sx: 0.78, sy: 0.75 },
+        { dx: -1.0, dy: 3.9, dz: -0.6, sx: 0.82, sy: 0.76 },
+      ];
+      for (let c = 0; c < offsets.length; c++) {
+        const o = offsets[c];
+        dummy.position.set(tx + o.dx * scale, groundY + o.dy * scale, tz + o.dz * scale);
+        dummy.rotation.set(c * 0.4, rotY + c * 1.1, 0);
+        dummy.scale.set(scale * o.sx, scale * o.sy, scale * o.sx);
+        dummy.updateMatrix();
+        canopyInst.setMatrixAt(canopyIdx, dummy.matrix);
+        const gTone = 0.24 + ((placed * 11 + c * 7) % 15) / 100;
+        cTmp.setRGB(
+          track.biome === 'sunset' ? 0.22 : 0.11 + c * 0.02,
+          gTone,
+          0.12
+        );
+        canopyInst.setColorAt(canopyIdx, cTmp);
+        canopyIdx++;
+      }
     }
     placed++;
   }
@@ -2156,6 +2560,73 @@ export function buildTrackScene(
   trunkInst.computeBoundingSphere();
   canopyInst.computeBoundingSphere();
   group.add(trunkInst, canopyInst);
+
+  // Illuminated Horizon Skyline Towers on Night / Harbor / Street Grand Prix Circuits
+  if (hasSkyline) {
+    const maxTowers = 46;
+    const skyscraperTex = trackDisposable(createSkyscraperTexture(isNightBiome, options.maxAnisotropy));
+    const towerBodyGeo = trackDisposable(new THREE.BoxGeometry(1, 1, 1));
+    const towerBodyMat = trackDisposable(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: skyscraperTex,
+        emissive: 0xffffff,
+        emissiveMap: skyscraperTex,
+        emissiveIntensity: isNightBiome ? 0.92 : 0.16,
+        metalness: 0.62,
+        roughness: 0.24,
+      })
+    );
+    const towerGlowGeo = trackDisposable(new THREE.BoxGeometry(1.02, 1, 1.02));
+    const towerGlowMat = trackDisposable(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        emissive: isNightBiome ? 0x38bdf8 : 0xfbbf24,
+        emissiveIntensity: isNightBiome ? 1.55 : 0.72,
+        roughness: 0.2,
+      })
+    );
+    const towerInst = new THREE.InstancedMesh(towerBodyGeo, towerBodyMat, maxTowers);
+    const towerCrownInst = new THREE.InstancedMesh(towerGlowGeo, towerGlowMat, maxTowers);
+    let tCount = 0;
+    const accentColors = [0x38bdf8, 0xfbbf24, 0xf43f5e, 0x22d3ee, 0xa855f7];
+
+    for (let idx = 0; idx < maxTowers * 4 && tCount < maxTowers; idx++) {
+      const s = track.samples[(idx * Math.max(3, Math.floor(track.sampleCount / 55))) % track.sampleCount];
+      const side = idx % 3 === 0 ? 1 : -1;
+      const dist = 62 + ((idx * 29) % 110);
+      const bx = s.x + s.nx * side * dist;
+      const bz = s.z + s.nz * side * dist;
+      const { height: gY, distToTrack } = computeTerrainHeight(track, bx, bz, midX, midZ, trackMaxX);
+      if (distToTrack < 56 || gY < -0.5) continue;
+
+      const w = 14 + ((tCount * 7) % 16);
+      const d = 14 + ((tCount * 11) % 14);
+      const h = 28 + ((tCount * 19) % 58);
+
+      dummy.position.set(bx, gY + h * 0.5, bz);
+      dummy.rotation.set(0, ((tCount * 0.65) % Math.PI), 0);
+      dummy.scale.set(w, h, d);
+      dummy.updateMatrix();
+      towerInst.setMatrixAt(tCount, dummy.matrix);
+
+      dummy.position.set(bx, gY + h - 1.2, bz);
+      dummy.scale.set(w, 1.6, d);
+      dummy.updateMatrix();
+      towerCrownInst.setMatrixAt(tCount, dummy.matrix);
+      cTmp.setHex(accentColors[tCount % accentColors.length]);
+      towerCrownInst.setColorAt(tCount, cTmp);
+      tCount++;
+    }
+    towerInst.count = tCount;
+    towerCrownInst.count = tCount;
+    towerInst.instanceMatrix.needsUpdate = true;
+    towerCrownInst.instanceMatrix.needsUpdate = true;
+    if (towerCrownInst.instanceColor) towerCrownInst.instanceColor.needsUpdate = true;
+    towerInst.computeBoundingSphere();
+    towerCrownInst.computeBoundingSphere();
+    group.add(towerInst, towerCrownInst);
+  }
 
   // 12. Dynamic 3D Rain Streaks & Wet Asphalt Reflections
   const rainCount = options.isSoftwareGl ? 320 : 750;
@@ -2186,10 +2657,12 @@ export function buildTrackScene(
     timeSec,
     camPos
   ) => {
-    trackMat.roughness = 0.86 - trackWetness * 0.62;
-    trackMat.metalness = 0.06 + trackWetness * 0.36;
-    pitLaneMat.roughness = 0.84 - trackWetness * 0.58;
-    pitLaneMat.metalness = 0.06 + trackWetness * 0.32;
+    trackMat.roughness = 0.86 - trackWetness * 0.68;
+    trackMat.metalness = 0.06 + trackWetness * 0.42;
+    trackMat.envMapIntensity = 0.92 + trackWetness * 1.1;
+    pitLaneMat.roughness = 0.84 - trackWetness * 0.64;
+    pitLaneMat.metalness = 0.06 + trackWetness * 0.36;
+    pitLaneMat.envMapIntensity = 0.92 + trackWetness * 0.95;
 
     skyUniforms['turbidity'].value = 3.8 + trackWetness * 7.5;
     skyUniforms['mieCoefficient'].value = 0.004 + rainIntensity * 0.018;

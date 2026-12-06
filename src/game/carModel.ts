@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {
+  createCarbonBumpTexture,
   createCarbonTexture,
   createCarNumberTexture,
   LiveSteeringWheelTelemetry,
@@ -42,6 +43,8 @@ export interface FormulaCarRig {
     gear: number;
     speedKmh: number;
     rpm: number;
+    throttle?: number;
+    ersActive?: boolean;
     ersPct?: number;
     tyreTempC?: number;
     forcedBrakeGlow?: number;
@@ -62,6 +65,7 @@ const TYRE_COMPOUND_HEX: Record<TyreCompound, number> = {
 };
 
 let sharedCarbonTex: THREE.CanvasTexture | null = null;
+let sharedCarbonBumpTex: THREE.CanvasTexture | null = null;
 let sharedContactShadowTex: THREE.CanvasTexture | null = null;
 let sharedTyreGeoFront: THREE.BufferGeometry | null = null;
 let sharedTyreGeoRear: THREE.BufferGeometry | null = null;
@@ -199,6 +203,9 @@ export function createFormulaCarMesh(params: {
   if (!sharedCarbonTex) {
     sharedCarbonTex = createCarbonTexture(params.maxAnisotropy);
   }
+  if (!sharedCarbonBumpTex) {
+    sharedCarbonBumpTex = createCarbonBumpTexture(params.maxAnisotropy);
+  }
   const wheelTelemetry = new LiveSteeringWheelTelemetry();
   let numberTex = createCarNumberTexture(params.number ?? 1, params.accentColor);
 
@@ -208,35 +215,42 @@ export function createFormulaCarMesh(params: {
 
   const primaryPaintMat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(params.primaryColor),
-    metalness: 0.36,
-    roughness: 0.20,
+    metalness: 0.38,
+    roughness: 0.16,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.06,
+    clearcoatRoughness: 0.04,
+    envMapIntensity: 1.55,
   });
 
   const secondaryMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(params.secondaryColor),
     metalness: 0.24,
     roughness: 0.42,
+    envMapIntensity: 1.15,
   });
 
   const accentMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(params.accentColor),
-    metalness: 0.22,
-    roughness: 0.26,
+    metalness: 0.24,
+    roughness: 0.24,
+    envMapIntensity: 1.25,
   });
 
   const carbonMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     map: sharedCarbonTex,
-    metalness: 0.22,
-    roughness: 0.52,
+    bumpMap: sharedCarbonBumpTex,
+    bumpScale: 0.014,
+    metalness: 0.26,
+    roughness: 0.44,
+    envMapIntensity: 1.15,
   });
 
   const titaniumMat = new THREE.MeshStandardMaterial({
     color: 0xdbe2ea,
     metalness: 0.88,
-    roughness: 0.22,
+    roughness: 0.20,
+    envMapIntensity: 1.35,
   });
 
   const rubberMat = new THREE.MeshStandardMaterial({
@@ -248,16 +262,18 @@ export function createFormulaCarMesh(params: {
   const wheelCoverMat = new THREE.MeshPhysicalMaterial({
     color: 0x161a24,
     metalness: 0.65,
-    roughness: 0.26,
-    clearcoat: 0.6,
+    roughness: 0.24,
+    clearcoat: 0.65,
+    envMapIntensity: 1.28,
   });
 
   const helmetMat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(params.helmetColor),
-    metalness: 0.32,
-    roughness: 0.14,
+    metalness: 0.34,
+    roughness: 0.12,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.05,
+    clearcoatRoughness: 0.04,
+    envMapIntensity: 1.42,
   });
 
   const helmetStripeMat = new THREE.MeshStandardMaterial({
@@ -268,9 +284,10 @@ export function createFormulaCarMesh(params: {
 
   const visorMat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(params.visorColor ?? '#0ea5e9'),
-    metalness: 0.86,
-    roughness: 0.06,
+    metalness: 0.88,
+    roughness: 0.05,
     clearcoat: 1.0,
+    envMapIntensity: 1.6,
   });
 
   const suitMat = new THREE.MeshStandardMaterial({
@@ -341,7 +358,11 @@ export function createFormulaCarMesh(params: {
   tagShadow(floorMesh);
   chassisGroup.add(floorMesh);
 
-  // Floor Edge Aero Blades + Diffuser Venturi Strakes
+  // Floor Edge Aero Blades + Titanium Skid Block + Diffuser Venturi Strakes
+  const skidPlank = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.016, 2.55), titaniumMat);
+  skidPlank.position.set(0, 0.062, -0.55);
+  chassisGroup.add(skidPlank);
+
   for (const side of [-1, 1] as const) {
     const edgeBlade = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.055, 1.95), accentMat);
     edgeBlade.position.set(side * 0.89, 0.11, -0.45);
@@ -452,6 +473,12 @@ export function createFormulaCarMesh(params: {
     podSpear.rotation.y = side * -0.18;
     chassisGroup.add(podSpear);
 
+    // Sidepod Front Vortex Bargeboard Blade
+    const bargeVane = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.22, 0.28), carbonMat);
+    bargeVane.position.set(side * 0.64, 0.24, 0.88);
+    bargeVane.rotation.y = side * -0.22;
+    chassisGroup.add(bargeVane);
+
     // Aero Wing Mirror on Outrigger Stalk + Reflective Mirror Glass
     const mirrorStalk = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.018, 0.042), carbonMat);
     mirrorStalk.position.set(side * 0.37, 0.615, 0.55);
@@ -548,7 +575,28 @@ export function createFormulaCarMesh(params: {
     rearWingGroup.add(pillar);
   }
 
-  // Rear Crash Attenuator + FIA LED Rain Light
+  // Rear Wing Center DRS Actuator Pod + Titanium Exhaust Tailpipe + Crash Attenuator + FIA LED Rain Light
+  const drsPod = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.14, 0.24), carbonMat);
+  drsPod.position.set(0, 0.10, -0.02);
+  rearWingGroup.add(drsPod);
+
+  const exhaustPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.064, 0.28, 12), titaniumMat);
+  exhaustPipe.rotation.x = Math.PI / 2;
+  exhaustPipe.position.set(0, 0.37, -2.14);
+  chassisGroup.add(exhaustPipe);
+
+  const exhaustGlowMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    emissive: 0xf97316,
+    emissiveIntensity: 0.12,
+    roughness: 0.3,
+    metalness: 0.4,
+  });
+  const exhaustCore = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.04, 12), exhaustGlowMat);
+  exhaustCore.rotation.x = Math.PI / 2;
+  exhaustCore.position.set(0, 0.37, -2.27);
+  chassisGroup.add(exhaustCore);
+
   const diffuserCore = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.18, 0.42), carbonMat);
   diffuserCore.position.set(0, 0.21, -2.14);
   chassisGroup.add(diffuserCore);
@@ -805,11 +853,17 @@ export function createFormulaCarMesh(params: {
     stripeInner.position.x = -width * 0.48 - 0.004;
     wheelGroup.add(stripeInner);
 
-    // Aero wheel cover drum
+    // Aero wheel cover drum + machined metallic rim lip ring
     const rimGeo = new THREE.CylinderGeometry(0.214, 0.214, width * 0.96, 20);
     rimGeo.rotateZ(Math.PI / 2);
     const rim = new THREE.Mesh(rimGeo, wheelCoverMat);
     wheelGroup.add(rim);
+
+    const rimLipGeo = new THREE.TorusGeometry(0.214, 0.009, 6, 24);
+    rimLipGeo.rotateY(Math.PI / 2);
+    const rimLipOuter = new THREE.Mesh(rimLipGeo, titaniumMat);
+    rimLipOuter.position.x = width * 0.48 + 0.004;
+    wheelGroup.add(rimLipOuter);
 
     // 5-Spoke Titanium Aero Fin Detail + Center-Lock Nut
     for (let s = 0; s < 5; s++) {
@@ -821,7 +875,7 @@ export function createFormulaCarMesh(params: {
     centerNut.rotation.z = Math.PI / 2;
     wheelGroup.add(centerNut);
 
-    // Carbon-ceramic brake rotor (glows red-orange under heavy braking!)
+    // Carbon-ceramic brake rotor (glows red-orange under heavy braking!) + anodized brake caliper
     const discMat = new THREE.MeshStandardMaterial({
       color: 0x3b4252,
       emissive: 0xff3b00,
@@ -834,6 +888,11 @@ export function createFormulaCarMesh(params: {
     discGeo.rotateZ(Math.PI / 2);
     const disc = new THREE.Mesh(discGeo, discMat);
     wheelGroup.add(disc);
+
+    const caliper = new THREE.Mesh(new THREE.BoxGeometry(width * 0.48, 0.095, 0.068), accentMat);
+    caliper.position.set(0, 0.125, -0.105);
+    caliper.rotation.x = 0.55;
+    wheelGroup.add(caliper);
 
     return wheelGroup;
   };
@@ -909,6 +968,7 @@ export function createFormulaCarMesh(params: {
   };
 
   let brakeHeat = 0;
+  let exhaustHeat = 0;
   const setTelemetryVisuals: FormulaCarRig['setTelemetryVisuals'] = (t) => {
     // Smooth thermal glow on carbon brake rotors during heavy braking or cooling in Parc Ferme
     const targetHeat =
@@ -922,6 +982,18 @@ export function createFormulaCarMesh(params: {
     for (const bMat of brakeDiscMats) {
       bMat.emissiveIntensity = emissiveInt;
     }
+
+    const rpmNorm = Math.max(0, (t.rpm - 7200) / 6000);
+    const targetExhaust = (t.throttle ?? 0) * rpmNorm + (t.ersActive ? 0.65 : 0);
+    exhaustHeat += (targetExhaust - exhaustHeat) * 0.25;
+    if (t.ersActive) {
+      exhaustGlowMat.emissive.setHex(0x38bdf8);
+      exhaustGlowMat.emissiveIntensity = 1.6 + exhaustHeat * 1.4;
+    } else {
+      exhaustGlowMat.emissive.setHex(0xf97316);
+      exhaustGlowMat.emissiveIntensity = 0.08 + exhaustHeat * 1.55;
+    }
+
     wheelTelemetry.update(
       t.gear,
       t.speedKmh,

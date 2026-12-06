@@ -13,7 +13,33 @@ export type RaceSessionMode =
   | 'time_trial'
   | 'championship';
 export type GamePhase = 'title' | 'countdown' | 'racing' | 'paused' | 'finished';
-export type TrackId = 'silvervale_gp' | 'monza_veloce' | 'marina_street' | 'ardennes_spa';
+export type TrackSizeCategory = 'small' | 'medium' | 'large';
+export type TrackBiome =
+  | 'parkland'
+  | 'heritage'
+  | 'harbor'
+  | 'forest'
+  | 'alpine'
+  | 'coastal'
+  | 'sunset'
+  | 'desert_night'
+  | 'city_night';
+export type TrackId =
+  | 'austria_ring'
+  | 'interlagos_bowl'
+  | 'zandvoort_dunes'
+  | 'hungaro_twist'
+  | 'montreal_isle'
+  | 'silvervale_gp'
+  | 'monza_veloce'
+  | 'marina_street'
+  | 'imola_classic'
+  | 'catalunya_gp'
+  | 'ardennes_spa'
+  | 'suzuka_s'
+  | 'baku_fortress'
+  | 'jeddah_corniche'
+  | 'vegas_strip';
 export type MfdPage = 'radar' | 'telemetry' | 'setup';
 export type ChampionshipGridRule = 'normal' | 'back_of_grid' | 'reverse_standings';
 export type ChampionshipFieldRule = 'all_teams' | 'rookies_only';

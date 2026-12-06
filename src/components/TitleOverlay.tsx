@@ -4,6 +4,7 @@ import {
   Compass,
   Flag,
   Gauge,
+  MapPin,
   Settings,
   Timer,
   Trophy,
@@ -23,6 +24,7 @@ interface TitleOverlayProps {
   shortcutTrigger?: number;
   onStartRace: (mode: RaceSessionMode) => void;
   onOpenChampionship: () => void;
+  onOpenTrackSelector: () => void;
   onOpenGarage: () => void;
   onOpenDriverCreator: () => void;
   onOpenSettings: () => void;
@@ -36,6 +38,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   shortcutTrigger = 0,
   onStartRace,
   onOpenChampionship,
+  onOpenTrackSelector,
   onOpenGarage,
   onOpenDriverCreator,
   onOpenSettings,
@@ -115,6 +118,22 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
               </span>
               <span className="text-[11px] sm:text-xs font-sans font-semibold text-white/90 tracking-normal normal-case shrink-0 whitespace-nowrap">
                 {circuit.shortName} · {settings.totalLaps} Laps
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="title-track-btn"
+              onClick={onOpenTrackSelector}
+              className="flex items-center justify-between gap-2 px-4 sm:px-5 py-2 sm:py-2.5 [@media(max-height:540px)]:py-1.5 bg-[#141821]/95 hover:bg-[#1C2230] border border-white/20 hover:border-white/40 text-slate-100 font-display font-semibold text-xs sm:text-sm tracking-wide uppercase rounded-md transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white cursor-pointer"
+            >
+              <span className="flex items-center gap-2 min-w-0 truncate">
+                <MapPin className="w-4 h-4 text-[#E10600] shrink-0" aria-hidden="true" />
+                <span className="truncate">Tracks (15)</span>
+              </span>
+              <span className="text-[11px] font-sans font-medium text-slate-300 normal-case shrink-0 whitespace-nowrap">
+                {circuit.shortName} · {(circuit.totalLength / 1000).toFixed(2)} km ·{' '}
+                <span className="uppercase text-amber-300">{circuit.sizeCategory}</span>
               </span>
             </button>
 
