@@ -311,26 +311,48 @@ export function buildTrackScene(
   const isNightBiome = track.biome === 'desert_night' || track.biome === 'city_night';
   const isSunsetBiome = track.biome === 'sunset' || track.biome === 'harbor';
   const sky = new Sky();
-  sky.scale.setScalar(5200);
+  sky.position.set(midX, 0, midZ);
+  sky.scale.setScalar(3800);
   const skyUniforms = sky.material.uniforms;
-  skyUniforms['turbidity'].value = isNightBiome ? 1.4 : isSunsetBiome ? 6.8 : 3.6;
-  skyUniforms['rayleigh'].value = isNightBiome ? 0.35 : isSunsetBiome ? 2.85 : 1.5;
-  skyUniforms['mieCoefficient'].value = isNightBiome ? 0.002 : isSunsetBiome ? 0.008 : 0.004;
-  skyUniforms['mieDirectionalG'].value = isSunsetBiome ? 0.88 : 0.84;
+  skyUniforms['turbidity'].value = isNightBiome ? 1.1 : isSunsetBiome ? 3.4 : 1.8;
+  skyUniforms['rayleigh'].value = isNightBiome ? 0.22 : isSunsetBiome ? 2.55 : 1.65;
+  skyUniforms['mieCoefficient'].value = isNightBiome ? 0.0012 : isSunsetBiome ? 0.0032 : 0.0018;
+  skyUniforms['mieDirectionalG'].value = isSunsetBiome ? 0.78 : 0.72;
+  if ('showSunDisc' in skyUniforms) {
+    skyUniforms['showSunDisc'].value = 0;
+  }
+  if ('cloudCoverage' in skyUniforms) {
+    skyUniforms['cloudCoverage'].value = isNightBiome ? 0.0 : isSunsetBiome ? 0.24 : 0.28;
+    skyUniforms['cloudDensity'].value = isNightBiome ? 0.0 : 0.24;
+  }
+
+  const baseSkyExposure = isNightBiome ? 0.42 : isSunsetBiome ? 0.56 : 0.44;
+  const skyScaleUniform = { value: baseSkyExposure };
+  sky.material.customProgramCacheKey = () => 'apex-sky-calibrated-v1';
+  sky.material.onBeforeCompile = (shader) => {
+    shader.uniforms.uSkyExposureScale = skyScaleUniform;
+    shader.fragmentShader =
+      'uniform float uSkyExposureScale;\n' +
+      shader.fragmentShader.replace(
+        'gl_FragColor = vec4( texColor, 1.0 );',
+        'gl_FragColor = vec4( min(texColor * uSkyExposureScale, vec3(1.5)), 1.0 );'
+      );
+  };
+
   const sunPos = new THREE.Vector3();
   const elevDeg =
     track.biome === 'city_night'
-      ? -3.5
+      ? -5.5
       : track.biome === 'desert_night'
-        ? -2.2
+        ? -4.5
         : track.biome === 'sunset'
-          ? 7.5
+          ? 10.5
           : track.biome === 'harbor'
-            ? 14
+            ? 20
             : track.biome === 'alpine'
-              ? 35
-              : 27;
-  const azimDeg = track.biome === 'sunset' ? 115 : track.biome === 'harbor' ? 128 : 142;
+              ? 38
+              : 34;
+  const azimDeg = track.biome === 'sunset' ? 68 : track.biome === 'harbor' ? 58 : 48;
   const phi = THREE.MathUtils.degToRad(90 - elevDeg);
   const theta = THREE.MathUtils.degToRad(azimDeg);
   sunPos.setFromSphericalCoords(1, phi, theta);
@@ -2099,7 +2121,7 @@ export function buildTrackScene(
     const pylonFaceInst = new THREE.InstancedMesh(pylonFaceGeo, floodLightGlowMat, pylons.length);
     const hasLightBeams = isNightBiome || isSunsetBiome;
     const beamConeGeo = hasLightBeams
-      ? trackDisposable(new THREE.ConeGeometry(14, 34, 14, 1, true))
+      ? trackDisposable(new THREE.ConeGeometry(8.5, 26, 10, 1, true))
       : null;
     const beamConeMat = hasLightBeams
       ? trackDisposable(
@@ -2629,7 +2651,7 @@ export function buildTrackScene(
   }
 
   // 12. Dynamic 3D Rain Streaks & Wet Asphalt Reflections
-  const rainCount = options.isSoftwareGl ? 320 : 750;
+  const rainCount = options.isSoftwareGl ? 220 : 420;
   const rainGeo = trackDisposable(new THREE.BoxGeometry(0.022, 1.25, 0.022));
   const rainMat = trackDisposable(
     new THREE.MeshBasicMaterial({
@@ -2664,8 +2686,17 @@ export function buildTrackScene(
     pitLaneMat.metalness = 0.06 + trackWetness * 0.36;
     pitLaneMat.envMapIntensity = 0.92 + trackWetness * 0.95;
 
-    skyUniforms['turbidity'].value = 3.8 + trackWetness * 7.5;
-    skyUniforms['mieCoefficient'].value = 0.004 + rainIntensity * 0.018;
+    skyUniforms['turbidity'].value = isNightBiome
+      ? 1.1 + trackWetness * 1.4
+      : isSunsetBiome
+        ? 3.4 + trackWetness * 3.0
+        : 1.8 + trackWetness * 3.4;
+    skyUniforms['mieCoefficient'].value = isNightBiome
+      ? 0.0012 + rainIntensity * 0.0025
+      : 0.0018 + rainIntensity * 0.005;
+    skyScaleUniform.value = isNightBiome
+      ? Math.max(0.24, baseSkyExposure - trackWetness * 0.14)
+      : Math.max(0.18, baseSkyExposure - trackWetness * 0.16 - rainIntensity * 0.10);
 
     if (rainIntensity <= 0.02) {
       rainInst.visible = false;

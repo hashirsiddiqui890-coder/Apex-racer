@@ -167,6 +167,7 @@ export class GameEngine {
   private showcaseRig: FormulaCarRig;
   private showcaseAngle = -2.55;
   private cars: CarEntity[] = [];
+  private carPhysicsList: CarPhysicsState[] = [];
   private metaMap = new Map<string, DriverMetaLookup>();
 
   private particleInst: THREE.InstancedMesh;
@@ -222,10 +223,12 @@ export class GameEngine {
   private weatherRaceTimerSec = 0;
   private weatherSchedule: WeatherSchedule = createRandomWeatherSchedule();
   private playerCallsign = 'Max';
-  private drySkyColor = new THREE.Color(0x9fb8d4);
-  private wetSkyColor = new THREE.Color(0x5d6e84);
-  private stormSkyColor = new THREE.Color(0x3a4658);
+  private drySkyColor = new THREE.Color(0xc3d8ec);
+  private wetSkyColor = new THREE.Color(0x64748b);
+  private stormSkyColor = new THREE.Color(0x3f4c5e);
   private tmpSkyColor = new THREE.Color();
+  private baseFogDensity = 0.00036;
+  private rainFogDensityBoost = 0.00076;
 
   private keysHeld = new Set<string>();
   private shiftUpPending = false;
@@ -281,13 +284,13 @@ export class GameEngine {
     const height = Math.max(1, this.container.clientHeight);
     this.renderer.setSize(width, height);
     this.container.appendChild(this.renderer.domElement);
-    this.maxAnisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    this.maxAnisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x9fb8d4);
-    this.scene.fog = new THREE.FogExp2(0x9fb8d4, 0.000029);
+    this.scene.background = new THREE.Color(0x7ba7d2);
+    this.scene.fog = new THREE.FogExp2(0x7ba7d2, 0.00022);
 
-    this.camera = new THREE.PerspectiveCamera(60, width / height, 0.15, 2200);
+    this.camera = new THREE.PerspectiveCamera(60, width / height, 0.15, 4800);
 
     this.activeTrackId = this.settings.trackId ?? 'silvervale_gp';
     this.activeTrack = getCircuitById(this.activeTrackId);
@@ -306,18 +309,15 @@ export class GameEngine {
     this.scene.add(this.hemiLight);
 
     const initialShadowSize =
-      !this.isSoftwareGl &&
-      (this.settings.graphicsQuality === 'high' || this.settings.graphicsQuality === 'ultra')
-        ? 2048
-        : 1024;
+      !this.isSoftwareGl && this.settings.graphicsQuality === 'ultra' ? 2048 : 1024;
     this.sunLight = new THREE.DirectionalLight(0xfff1d6, 2.25);
     this.sunLight.position.set(110, 140, 80);
     this.sunLight.castShadow = !this.isSoftwareGl;
     this.sunLight.shadow.mapSize.set(initialShadowSize, initialShadowSize);
-    this.sunLight.shadow.radius = 2.4;
+    this.sunLight.shadow.radius = 1.6;
     this.sunLight.shadow.camera.near = 10;
-    this.sunLight.shadow.camera.far = 340;
-    const d = 55;
+    this.sunLight.shadow.camera.far = 320;
+    const d = 44;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
@@ -468,12 +468,12 @@ export class GameEngine {
         targetShadowSize = 1024;
         break;
       case 'high':
-        this.renderer.setPixelRatio(Math.min(dpr, 1.35));
+        this.renderer.setPixelRatio(Math.min(dpr, 1.15));
         this.renderer.shadowMap.enabled = true;
-        targetShadowSize = 2048;
+        targetShadowSize = 1024;
         break;
       case 'ultra':
-        this.renderer.setPixelRatio(Math.min(dpr, 1.6));
+        this.renderer.setPixelRatio(Math.min(dpr, 1.35));
         this.renderer.shadowMap.enabled = true;
         targetShadowSize = 2048;
         break;
@@ -528,74 +528,84 @@ export class GameEngine {
 
   private applyTrackBiomeLighting(biome: TrackBiome, rebuildEnv: boolean) {
     if (biome === 'city_night') {
-      this.drySkyColor.setHex(0x0b1224);
-      this.wetSkyColor.setHex(0x080d1a);
-      this.stormSkyColor.setHex(0x050810);
+      this.drySkyColor.setHex(0x0a1224);
+      this.wetSkyColor.setHex(0x070d1b);
+      this.stormSkyColor.setHex(0x050811);
+      this.baseFogDensity = 0.00022;
+      this.rainFogDensityBoost = 0.00034;
       this.hemiLight.color.setHex(0x93c5fd);
       this.hemiLight.groundColor.setHex(0x1f2937);
-      this.hemiLight.intensity = 1.02;
+      this.hemiLight.intensity = 0.96;
       this.sunLight.color.setHex(0xfff4d6);
-      this.baseSunIntensity = 1.85;
+      this.baseSunIntensity = 1.75;
       this.rimLight.color.setHex(0x38bdf8);
-      this.rimLight.intensity = 0.88;
-      this.renderer.toneMappingExposure = 1.16;
+      this.rimLight.intensity = 0.85;
+      this.renderer.toneMappingExposure = 1.08;
     } else if (biome === 'desert_night') {
-      this.drySkyColor.setHex(0x141628);
-      this.wetSkyColor.setHex(0x0d101d);
-      this.stormSkyColor.setHex(0x090b14);
+      this.drySkyColor.setHex(0x111626);
+      this.wetSkyColor.setHex(0x0c101d);
+      this.stormSkyColor.setHex(0x070a12);
+      this.baseFogDensity = 0.00024;
+      this.rainFogDensityBoost = 0.00034;
       this.hemiLight.color.setHex(0xfef3c7);
       this.hemiLight.groundColor.setHex(0x3b2f24);
-      this.hemiLight.intensity = 1.05;
-      this.sunLight.color.setHex(0xffe7b8);
-      this.baseSunIntensity = 1.95;
-      this.rimLight.color.setHex(0xf59e0b);
-      this.rimLight.intensity = 0.82;
-      this.renderer.toneMappingExposure = 1.15;
-    } else if (biome === 'sunset' || biome === 'harbor') {
-      this.drySkyColor.setHex(biome === 'harbor' ? 0xcbd5e1 : 0xe5b98e);
-      this.wetSkyColor.setHex(0x6c7584);
-      this.stormSkyColor.setHex(0x3f4756);
-      this.hemiLight.color.setHex(0xfde68a);
-      this.hemiLight.groundColor.setHex(0x52483b);
-      this.hemiLight.intensity = 0.96;
-      this.sunLight.color.setHex(0xffd49e);
-      this.baseSunIntensity = 2.35;
-      this.rimLight.color.setHex(0x7dd3fc);
-      this.rimLight.intensity = 0.72;
-      this.renderer.toneMappingExposure = 1.09;
-    } else if (biome === 'alpine') {
-      this.drySkyColor.setHex(0x9bc4ec);
-      this.wetSkyColor.setHex(0x5d728a);
-      this.stormSkyColor.setHex(0x384658);
-      this.hemiLight.color.setHex(0xe0f2fe);
-      this.hemiLight.groundColor.setHex(0x475948);
       this.hemiLight.intensity = 0.98;
-      this.sunLight.color.setHex(0xfff7e6);
-      this.baseSunIntensity = 2.38;
-      this.rimLight.color.setHex(0xbae6fd);
-      this.rimLight.intensity = 0.65;
-      this.renderer.toneMappingExposure = 1.06;
-    } else {
-      this.drySkyColor.setHex(0x9fb8d4);
-      this.wetSkyColor.setHex(0x5d6e84);
-      this.stormSkyColor.setHex(0x3a4658);
-      this.hemiLight.color.setHex(0xdbeafe);
-      this.hemiLight.groundColor.setHex(0x3b4837);
-      this.hemiLight.intensity = 0.92;
-      this.sunLight.color.setHex(0xfff1d6);
-      this.baseSunIntensity = 2.25;
-      this.rimLight.color.setHex(0x93c5fd);
-      this.rimLight.intensity = 0.6;
+      this.sunLight.color.setHex(0xffe7b8);
+      this.baseSunIntensity = 1.82;
+      this.rimLight.color.setHex(0xf59e0b);
+      this.rimLight.intensity = 0.8;
       this.renderer.toneMappingExposure = 1.08;
+    } else if (biome === 'sunset' || biome === 'harbor') {
+      this.drySkyColor.setHex(biome === 'harbor' ? 0x87a8c9 : 0xc88a64);
+      this.wetSkyColor.setHex(0x586272);
+      this.stormSkyColor.setHex(0x373f4d);
+      this.baseFogDensity = 0.00024;
+      this.rainFogDensityBoost = 0.00050;
+      this.hemiLight.color.setHex(0xfde68a);
+      this.hemiLight.groundColor.setHex(0x4a4035);
+      this.hemiLight.intensity = 0.86;
+      this.sunLight.color.setHex(0xffd49e);
+      this.baseSunIntensity = 2.02;
+      this.rimLight.color.setHex(0x7dd3fc);
+      this.rimLight.intensity = 0.65;
+      this.renderer.toneMappingExposure = 0.98;
+    } else if (biome === 'alpine') {
+      this.drySkyColor.setHex(0x7db0dd);
+      this.wetSkyColor.setHex(0x566a7f);
+      this.stormSkyColor.setHex(0x354354);
+      this.baseFogDensity = 0.00018;
+      this.rainFogDensityBoost = 0.00048;
+      this.hemiLight.color.setHex(0xe0f2fe);
+      this.hemiLight.groundColor.setHex(0x3e4f40);
+      this.hemiLight.intensity = 0.84;
+      this.sunLight.color.setHex(0xfff7e6);
+      this.baseSunIntensity = 1.98;
+      this.rimLight.color.setHex(0xbae6fd);
+      this.rimLight.intensity = 0.58;
+      this.renderer.toneMappingExposure = 0.95;
+    } else {
+      this.drySkyColor.setHex(0x7ba7d2);
+      this.wetSkyColor.setHex(0x546578);
+      this.stormSkyColor.setHex(0x364150);
+      this.baseFogDensity = 0.00022;
+      this.rainFogDensityBoost = 0.00052;
+      this.hemiLight.color.setHex(0xdbeafe);
+      this.hemiLight.groundColor.setHex(0x344030);
+      this.hemiLight.intensity = 0.82;
+      this.sunLight.color.setHex(0xfff1d6);
+      this.baseSunIntensity = 1.94;
+      this.rimLight.color.setHex(0x93c5fd);
+      this.rimLight.intensity = 0.55;
+      this.renderer.toneMappingExposure = 0.96;
     }
 
     if (this.bloomPass) {
       this.bloomPass.strength =
         biome === 'city_night' || biome === 'desert_night'
-          ? 0.34
+          ? 0.28
           : biome === 'sunset' || biome === 'harbor'
-            ? 0.28
-            : 0.24;
+            ? 0.22
+            : 0.18;
     }
 
     if (rebuildEnv && !this.disposed) {
@@ -620,15 +630,20 @@ export class GameEngine {
       this.composer = null;
       this.bloomPass = null;
     }
-    const usePost =
-      !this.isSoftwareGl &&
-      (this.settings.graphicsQuality === 'high' || this.settings.graphicsQuality === 'ultra');
+    const usePost = !this.isSoftwareGl && this.settings.graphicsQuality === 'ultra';
     if (!usePost) return;
 
     const composer = new EffectComposer(this.renderer);
+    composer.setPixelRatio(this.renderer.getPixelRatio());
     composer.addPass(new RenderPass(this.scene, this.camera));
-    const bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.28, 0.34, 0.86);
+    const bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(Math.max(1, Math.floor(width * 0.5)), Math.max(1, Math.floor(height * 0.5))),
+      0.2,
+      0.28,
+      0.94
+    );
     composer.addPass(bloomPass);
+    bloomPass.setSize(Math.max(1, Math.floor(width * 0.5)), Math.max(1, Math.floor(height * 0.5)));
     composer.addPass(new OutputPass());
     this.composer = composer;
     this.bloomPass = bloomPass;
@@ -855,6 +870,7 @@ export class GameEngine {
         tyreCompound: physics.tyreCompound,
         isSoftwareGl: this.isSoftwareGl,
         maxAnisotropy: this.maxAnisotropy,
+        isPlayerCar: isPlayer,
       });
       rig.root.position.set(physics.x, 0, physics.z);
       rig.root.rotation.y = physics.yaw;
@@ -894,6 +910,7 @@ export class GameEngine {
         };
       }
       this.cars.push(entity);
+      this.carPhysicsList.push(physics);
     }
 
     if (configuredStalls.length < 8) {
@@ -1262,6 +1279,7 @@ export class GameEngine {
       c.rig.dispose();
     }
     this.cars = [];
+    this.carPhysicsList = [];
     this.metaMap.clear();
     this.particleInst.count = 0;
     for (const p of this.particles) p.active = false;
@@ -1567,11 +1585,11 @@ export class GameEngine {
     const now = performance.now();
     const rawDt = Math.max(0.001, (now - this.lastFrameTime) / 1000);
     this.lastFrameTime = now;
-    const simDt = Math.min(rawDt, 0.35);
+    const simDt = Math.min(rawDt, 0.08);
     this.elapsedSec += simDt;
 
     if (this.phase === 'title') {
-      this.updateTitleShowcase(Math.min(simDt, 0.1));
+      this.updateTitleShowcase(simDt);
       this.trackScene.updateCrowd(this.elapsedSec);
     } else if (this.phase === 'countdown' || this.phase === 'racing' || this.phase === 'finished') {
       this.updateRaceSimulation(simDt, now);
@@ -1606,8 +1624,11 @@ export class GameEngine {
       4.8
     );
 
-    this.camera.fov = computeAspectAwareFov(45, aspect, 60, 90);
-    this.camera.updateProjectionMatrix();
+    const nextFov = computeAspectAwareFov(45, aspect, 60, 90);
+    if (Math.abs(nextFov - this.camera.fov) > 0.05) {
+      this.camera.fov = nextFov;
+      this.camera.updateProjectionMatrix();
+    }
     this.camera.position.set(camX, camY, camZ);
 
     // On wide desktop screens shift target right for side-by-side menu balance; on portrait center horizontally and raise look target so car sits in clear lower half
@@ -1626,7 +1647,7 @@ export class GameEngine {
       this.parcFermeSlots = this.trackScene.getParcFermeSlotTransforms();
     }
     const sorted = buildSortedStandings(
-      this.cars.map((c) => c.physics),
+      this.carPhysicsList,
       this.metaMap,
       this.activeTrack.totalLength
     );
@@ -1674,7 +1695,7 @@ export class GameEngine {
 
     if (this.isTimedSession()) {
       finalizeTimedSessionCars(
-        this.cars.map((c) => c.physics),
+        this.carPhysicsList,
         this.activeTrack.totalLength
       );
       this.skipToVictoryOverlay = true;
@@ -1684,7 +1705,7 @@ export class GameEngine {
       this.cameraFlashOpacity = 0;
       this.parcFermeStaged = false;
       const timedStandings = buildSortedStandings(
-        this.cars.map((c) => c.physics),
+        this.carPhysicsList,
         this.metaMap,
         this.activeTrack.totalLength,
         { sortByBestLap: true }
@@ -1707,7 +1728,7 @@ export class GameEngine {
 
     if (retiredCrash) {
       finalizeUnfinishedCars(
-        this.cars.map((c) => c.physics),
+        this.carPhysicsList,
         this.activeTrack.totalLength,
         this.activeRaceLaps
       );
@@ -1742,7 +1763,7 @@ export class GameEngine {
       this.audio.playFireworkBurst();
 
       const finishStandings = buildSortedStandings(
-        this.cars.map((c) => c.physics),
+        this.carPhysicsList,
         this.metaMap,
         this.activeTrack.totalLength
       );
@@ -1842,7 +1863,7 @@ export class GameEngine {
         if (celebrationStage === 'parc_ferme') {
           if (!this.parcFermeStaged) {
             finalizeUnfinishedCars(
-              this.cars.map((c) => c.physics),
+              this.carPhysicsList,
               this.activeTrack.totalLength,
               this.activeRaceLaps
             );
@@ -1884,14 +1905,14 @@ export class GameEngine {
       !playerEntity?.physics.retiredCrash;
     const allowMovement =
       this.phase === 'racing' || (this.phase === 'finished' && celebrationStage === 'cooldown_donuts');
-    const allPhysics = this.cars.map((c) => c.physics);
+    const allPhysics = this.carPhysicsList;
 
     const activeSetup = this.getActiveSetup();
     const mods = this.settings.realismMods ?? DEFAULT_REALISM_MODS;
     this.latestImpactIntensity = 0;
 
-    // Sub-step physics at <= 0.028s per step so simulation runs at 1:1 speed even on software WebGL
-    const subSteps = Math.min(14, Math.max(1, Math.ceil(dt / 0.028)));
+    // Cap physics sub-steps at 4 so slow frames never cause a CPU lag spiral
+    const subSteps = Math.min(4, Math.max(1, Math.ceil(dt / 0.024)));
     const subDt = dt / subSteps;
 
     if (allowMovement) {
@@ -2289,7 +2310,7 @@ export class GameEngine {
     // 4-Act End-of-Race Celebration Stage (Fireworks, Parc Ferme 1-2-3 Lineup & Podium Champagne Shower)
     if (this.phase === 'finished') {
       const podiumStandings = buildSortedStandings(
-        this.cars.map((c) => c.physics),
+        this.carPhysicsList,
         this.metaMap,
         this.activeTrack.totalLength
       ).slice(0, 3);
@@ -2424,7 +2445,7 @@ export class GameEngine {
     }
 
     this.hudThrottleAccum += dt;
-    if (this.hudThrottleAccum >= 0.065) {
+    if (this.hudThrottleAccum >= 0.085) {
       this.hudThrottleAccum = 0;
       this.emitHudSnapshot();
     }
@@ -2510,7 +2531,7 @@ export class GameEngine {
     this.scene.background = this.tmpSkyColor;
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.copy(this.tmpSkyColor);
-      this.scene.fog.density = 0.000029 + this.rainIntensity * 0.000124;
+      this.scene.fog.density = this.baseFogDensity + this.rainIntensity * this.rainFogDensityBoost;
     }
     this.sunLight.intensity = this.baseSunIntensity - this.trackWetness * (this.baseSunIntensity * 0.38);
     this.trackScene.updateWeatherVisuals(
@@ -2668,13 +2689,16 @@ export class GameEngine {
       }
       this.camera.position.copy(this.camCurrentPos);
       this.camera.lookAt(this.camCurrentLook);
-      this.camera.fov = computeAspectAwareFov(
+      const nextPodiumFov = computeAspectAwareFov(
         THREE.MathUtils.clamp(48 + camTweaks.fovOffset * 0.4, 36, 78),
         aspect,
         62,
         92
       );
-      this.camera.updateProjectionMatrix();
+      if (Math.abs(nextPodiumFov - this.camera.fov) > 0.05) {
+        this.camera.fov = nextPodiumFov;
+        this.camera.updateProjectionMatrix();
+      }
       return;
     }
 
@@ -2721,45 +2745,57 @@ export class GameEngine {
         p.pitPhase === 'servicing'
           ? 46
           : THREE.MathUtils.clamp(58 + speedRatio * 15 + camTweaks.fovOffset, 42, 92);
-      this.camera.fov = computeAspectAwareFov(baseChaseFov, aspect, p.pitPhase === 'servicing' ? 60 : 68, 98);
-      this.camera.updateProjectionMatrix();
+      const nextFov = computeAspectAwareFov(baseChaseFov, aspect, p.pitPhase === 'servicing' ? 60 : 68, 98);
+      if (Math.abs(nextFov - this.camera.fov) > 0.05) {
+        this.camera.fov = nextFov;
+        this.camera.updateProjectionMatrix();
+      }
     } else if (this.cameraMode === 'cockpit') {
       const eyeY = 0.715 + p.y;
       _vPos.set(p.x + fwdX * 0.08, eyeY, p.z + fwdZ * 0.08);
       _vLook.set(p.x + viewFwdX * 20, eyeY - 0.16 - orbitPitch * 3.5, p.z + viewFwdZ * 20);
       this.camera.position.set(_vPos.x + shakeX * 0.35, _vPos.y + shakeY * 0.35, _vPos.z);
       this.camera.lookAt(_vLook);
-      this.camera.fov = computeAspectAwareFov(
+      const nextFov = computeAspectAwareFov(
         THREE.MathUtils.clamp(66 + speedRatio * 7 + camTweaks.fovOffset, 48, 94),
         aspect,
         70,
         100
       );
-      this.camera.updateProjectionMatrix();
+      if (Math.abs(nextFov - this.camera.fov) > 0.05) {
+        this.camera.fov = nextFov;
+        this.camera.updateProjectionMatrix();
+      }
     } else if (this.cameraMode === 'tcam') {
       _vPos.set(p.x - fwdX * 0.42, 1.32, p.z - fwdZ * 0.42);
       _vLook.set(p.x + viewFwdX * 22, 0.55 - orbitPitch * 3.5, p.z + viewFwdZ * 22);
       this.camera.position.set(_vPos.x + shakeX * 0.5, _vPos.y + shakeY * 0.5, _vPos.z);
       this.camera.lookAt(_vLook);
-      this.camera.fov = computeAspectAwareFov(
+      const nextFov = computeAspectAwareFov(
         THREE.MathUtils.clamp(64 + speedRatio * 10 + camTweaks.fovOffset, 46, 94),
         aspect,
         70,
         100
       );
-      this.camera.updateProjectionMatrix();
+      if (Math.abs(nextFov - this.camera.fov) > 0.05) {
+        this.camera.fov = nextFov;
+        this.camera.updateProjectionMatrix();
+      }
     } else if (this.cameraMode === 'nose') {
       _vPos.set(p.x + fwdX * 2.25, 0.44, p.z + fwdZ * 2.25);
       _vLook.set(p.x + viewFwdX * 28, 0.38 - orbitPitch * 3.0, p.z + viewFwdZ * 28);
       this.camera.position.set(_vPos.x + shakeX * 0.4, _vPos.y + shakeY * 0.4, _vPos.z);
       this.camera.lookAt(_vLook);
-      this.camera.fov = computeAspectAwareFov(
+      const nextFov = computeAspectAwareFov(
         THREE.MathUtils.clamp(68 + speedRatio * 12 + camTweaks.fovOffset, 48, 96),
         aspect,
         70,
         100
       );
-      this.camera.updateProjectionMatrix();
+      if (Math.abs(nextFov - this.camera.fov) > 0.05) {
+        this.camera.fov = nextFov;
+        this.camera.updateProjectionMatrix();
+      }
     } else if (this.cameraMode === 'broadcast') {
       const zoneBucket = Math.floor(p.trackProgress * 8) / 8;
       if (zoneBucket !== this.lastBroadcastAnchorProgress) {
@@ -2776,13 +2812,16 @@ export class GameEngine {
       _vLook.set(p.x + Math.sin(orbitYaw) * 2.5, 0.65 - orbitPitch * 1.4, p.z);
       this.camera.lookAt(_vLook);
       const dist = this.camera.position.distanceTo(_vLook);
-      this.camera.fov = computeAspectAwareFov(
+      const nextFov = computeAspectAwareFov(
         THREE.MathUtils.clamp(56 - dist * 0.16, 26, 52),
         aspect,
         56,
         86
       );
-      this.camera.updateProjectionMatrix();
+      if (Math.abs(nextFov - this.camera.fov) > 0.05) {
+        this.camera.fov = nextFov;
+        this.camera.updateProjectionMatrix();
+      }
     }
     void _vFwd;
     void _vUp;
@@ -2838,9 +2877,9 @@ export class GameEngine {
   private emitHudSnapshot() {
     const player = this.getPlayerEntity()?.physics;
     const standings =
-      this.cars.length > 0
+      this.carPhysicsList.length > 0
         ? buildSortedStandings(
-            this.cars.map((c) => c.physics),
+            this.carPhysicsList,
             this.metaMap,
             this.activeTrack.totalLength,
             { sortByBestLap: this.isTimedSession() }

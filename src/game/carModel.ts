@@ -69,6 +69,13 @@ let sharedCarbonBumpTex: THREE.CanvasTexture | null = null;
 let sharedContactShadowTex: THREE.CanvasTexture | null = null;
 let sharedTyreGeoFront: THREE.BufferGeometry | null = null;
 let sharedTyreGeoRear: THREE.BufferGeometry | null = null;
+let sharedFloorGeo: THREE.BufferGeometry | null = null;
+let sharedTubGeo: THREE.BufferGeometry | null = null;
+let sharedFinGeo: THREE.BufferGeometry | null = null;
+let sharedPodGeoL: THREE.BufferGeometry | null = null;
+let sharedPodGeoR: THREE.BufferGeometry | null = null;
+let sharedSwPlateGeo: THREE.BufferGeometry | null = null;
+let sharedRimLipGeo: THREE.BufferGeometry | null = null;
 
 function getContactShadowTexture(): THREE.CanvasTexture {
   if (sharedContactShadowTex) return sharedContactShadowTex;
@@ -199,14 +206,16 @@ export function createFormulaCarMesh(params: {
   isSoftwareGl: boolean;
   maxAnisotropy: number;
   castShadow?: boolean;
+  isPlayerCar?: boolean;
 }): FormulaCarRig {
+  const isPlayerCar = params.isPlayerCar ?? true;
   if (!sharedCarbonTex) {
     sharedCarbonTex = createCarbonTexture(params.maxAnisotropy);
   }
   if (!sharedCarbonBumpTex) {
     sharedCarbonBumpTex = createCarbonBumpTexture(params.maxAnisotropy);
   }
-  const wheelTelemetry = new LiveSteeringWheelTelemetry();
+  const wheelTelemetry = isPlayerCar ? new LiveSteeringWheelTelemetry() : null;
   let numberTex = createCarNumberTexture(params.number ?? 1, params.accentColor);
 
   const root = new THREE.Group();
@@ -313,9 +322,9 @@ export function createFormulaCarMesh(params: {
   });
 
   const enableShadows = !params.isSoftwareGl && (params.castShadow ?? true);
-  const tagShadow = (mesh: THREE.Object3D) => {
-    mesh.castShadow = enableShadows;
-    mesh.receiveShadow = enableShadows;
+  const tagShadow = (mesh: THREE.Object3D, primarySilhouette = true) => {
+    mesh.castShadow = enableShadows && (isPlayerCar || primarySilhouette);
+    mesh.receiveShadow = enableShadows && isPlayerCar;
   };
 
   // Contact shadow disc grounded at y = 0.014
@@ -333,29 +342,31 @@ export function createFormulaCarMesh(params: {
   root.add(contactShadow);
 
   // 1. Carbon Ground-Effect Venturi Floor & Rear Diffuser
-  const floorShape = new THREE.Shape();
-  floorShape.moveTo(-0.34, 1.38);
-  floorShape.lineTo(0.34, 1.38);
-  floorShape.quadraticCurveTo(0.84, 1.15, 0.89, 0.62);
-  floorShape.lineTo(0.89, -1.68);
-  floorShape.quadraticCurveTo(0.72, -2.18, 0.52, -2.36);
-  floorShape.lineTo(-0.52, -2.36);
-  floorShape.quadraticCurveTo(-0.72, -2.18, -0.89, -1.68);
-  floorShape.lineTo(-0.89, 0.62);
-  floorShape.quadraticCurveTo(-0.84, 1.15, -0.34, 1.38);
-  floorShape.closePath();
+  if (!sharedFloorGeo) {
+    const floorShape = new THREE.Shape();
+    floorShape.moveTo(-0.34, 1.38);
+    floorShape.lineTo(0.34, 1.38);
+    floorShape.quadraticCurveTo(0.84, 1.15, 0.89, 0.62);
+    floorShape.lineTo(0.89, -1.68);
+    floorShape.quadraticCurveTo(0.72, -2.18, 0.52, -2.36);
+    floorShape.lineTo(-0.52, -2.36);
+    floorShape.quadraticCurveTo(-0.72, -2.18, -0.89, -1.68);
+    floorShape.lineTo(-0.89, 0.62);
+    floorShape.quadraticCurveTo(-0.84, 1.15, -0.34, 1.38);
+    floorShape.closePath();
 
-  const floorGeo = new THREE.ExtrudeGeometry(floorShape, {
-    depth: 0.036,
-    bevelEnabled: true,
-    bevelThickness: 0.008,
-    bevelSize: 0.014,
-    bevelSegments: 2,
-  });
-  floorGeo.rotateX(Math.PI / 2);
-  const floorMesh = new THREE.Mesh(floorGeo, carbonMat);
+    sharedFloorGeo = new THREE.ExtrudeGeometry(floorShape, {
+      depth: 0.036,
+      bevelEnabled: true,
+      bevelThickness: 0.008,
+      bevelSize: 0.014,
+      bevelSegments: 2,
+    });
+    sharedFloorGeo.rotateX(Math.PI / 2);
+  }
+  const floorMesh = new THREE.Mesh(sharedFloorGeo, carbonMat);
   floorMesh.position.set(0, 0.105, 0);
-  tagShadow(floorMesh);
+  tagShadow(floorMesh, true);
   chassisGroup.add(floorMesh);
 
   // Floor Edge Aero Blades + Titanium Skid Block + Diffuser Venturi Strakes
@@ -375,24 +386,26 @@ export function createFormulaCarMesh(params: {
   }
 
   // 2. Sculpted Lofted Monocoque Tub, Drooping S-Duct Nosecone, Roll-Hoop & Coke-Bottle Tail
-  const tubGeo = buildLoftedHull(
-    [
-      { z: -2.12, halfWidth: 0.08, topY: 0.34, bottomY: 0.16, shoulderBias: 0.05 }, // rear tail exit
-      { z: -1.78, halfWidth: 0.15, topY: 0.50, bottomY: 0.15, shoulderBias: 0.12 }, // coke-bottle pinch
-      { z: -1.25, halfWidth: 0.22, topY: 0.78, bottomY: 0.14, shoulderBias: 0.22 }, // rear engine cover
-      { z: -0.58, halfWidth: 0.24, topY: 0.96, bottomY: 0.14, shoulderBias: 0.25 }, // roll hoop peak
-      { z: -0.22, halfWidth: 0.26, topY: 0.93, bottomY: 0.14, shoulderBias: 0.22 }, // airbox lip
-      { z: 0.05, halfWidth: 0.27, topY: 0.49, bottomY: 0.14, shoulderBias: 0.30 },  // open cockpit dip
-      { z: 0.56, halfWidth: 0.26, topY: 0.54, bottomY: 0.15, shoulderBias: 0.32 },  // front cockpit bulkhead
-      { z: 1.15, halfWidth: 0.21, topY: 0.49, bottomY: 0.17, shoulderBias: 0.28 },  // front suspension bulkhead
-      { z: 1.78, halfWidth: 0.145, topY: 0.39, bottomY: 0.18, shoulderBias: 0.22 }, // tapering nosecone
-      { z: 2.38, halfWidth: 0.095, topY: 0.27, bottomY: 0.16, shoulderBias: 0.18 }, // nose tip transition
-      { z: 2.66, halfWidth: 0.045, topY: 0.20, bottomY: 0.145, shoulderBias: 0.1 }, // aero nose tip
-    ],
-    20
-  );
-  const tubMesh = new THREE.Mesh(tubGeo, primaryPaintMat);
-  tagShadow(tubMesh);
+  if (!sharedTubGeo) {
+    sharedTubGeo = buildLoftedHull(
+      [
+        { z: -2.12, halfWidth: 0.08, topY: 0.34, bottomY: 0.16, shoulderBias: 0.05 }, // rear tail exit
+        { z: -1.78, halfWidth: 0.15, topY: 0.50, bottomY: 0.15, shoulderBias: 0.12 }, // coke-bottle pinch
+        { z: -1.25, halfWidth: 0.22, topY: 0.78, bottomY: 0.14, shoulderBias: 0.22 }, // rear engine cover
+        { z: -0.58, halfWidth: 0.24, topY: 0.96, bottomY: 0.14, shoulderBias: 0.25 }, // roll hoop peak
+        { z: -0.22, halfWidth: 0.26, topY: 0.93, bottomY: 0.14, shoulderBias: 0.22 }, // airbox lip
+        { z: 0.05, halfWidth: 0.27, topY: 0.49, bottomY: 0.14, shoulderBias: 0.30 },  // open cockpit dip
+        { z: 0.56, halfWidth: 0.26, topY: 0.54, bottomY: 0.15, shoulderBias: 0.32 },  // front cockpit bulkhead
+        { z: 1.15, halfWidth: 0.21, topY: 0.49, bottomY: 0.17, shoulderBias: 0.28 },  // front suspension bulkhead
+        { z: 1.78, halfWidth: 0.145, topY: 0.39, bottomY: 0.18, shoulderBias: 0.22 }, // tapering nosecone
+        { z: 2.38, halfWidth: 0.095, topY: 0.27, bottomY: 0.16, shoulderBias: 0.18 }, // nose tip transition
+        { z: 2.66, halfWidth: 0.045, topY: 0.20, bottomY: 0.145, shoulderBias: 0.1 }, // aero nose tip
+      ],
+      20
+    );
+  }
+  const tubMesh = new THREE.Mesh(sharedTubGeo, primaryPaintMat);
+  tagShadow(tubMesh, true);
   chassisGroup.add(tubMesh);
 
   // Dark Roll-Hoop Airbox Intake Scoop above driver head
@@ -425,17 +438,19 @@ export function createFormulaCarMesh(params: {
   chassisGroup.add(noseNumPlane);
 
   // Dorsal Shark Fin + Dual-Sided Driver Number Decal
-  const finShape = new THREE.Shape();
-  finShape.moveTo(-0.42, 0.94);
-  finShape.lineTo(-1.58, 0.85);
-  finShape.lineTo(-1.82, 0.44);
-  finShape.lineTo(-0.42, 0.62);
-  finShape.closePath();
-  const finGeo = new THREE.ExtrudeGeometry(finShape, { depth: 0.026, bevelEnabled: false });
-  finGeo.translate(0, 0, -0.013);
-  finGeo.rotateY(-Math.PI / 2);
-  const finMesh = new THREE.Mesh(finGeo, secondaryMat);
-  tagShadow(finMesh);
+  if (!sharedFinGeo) {
+    const finShape = new THREE.Shape();
+    finShape.moveTo(-0.42, 0.94);
+    finShape.lineTo(-1.58, 0.85);
+    finShape.lineTo(-1.82, 0.44);
+    finShape.lineTo(-0.42, 0.62);
+    finShape.closePath();
+    sharedFinGeo = new THREE.ExtrudeGeometry(finShape, { depth: 0.026, bevelEnabled: false });
+    sharedFinGeo.translate(0, 0, -0.013);
+    sharedFinGeo.rotateY(-Math.PI / 2);
+  }
+  const finMesh = new THREE.Mesh(sharedFinGeo, secondaryMat);
+  tagShadow(finMesh, false);
   chassisGroup.add(finMesh);
 
   for (const side of [-1, 1] as const) {
@@ -447,19 +462,28 @@ export function createFormulaCarMesh(params: {
 
   // 3. Sculpted Lofted Sidepods with Undercut & Recessed Radiator Intakes
   for (const side of [-1, 1] as const) {
-    const podGeo = buildLoftedHull(
-      [
-        { z: -1.72, xOffset: side * 0.22, halfWidth: 0.05, topY: 0.30, bottomY: 0.13, shoulderBias: 0.1 },
-        { z: -1.28, xOffset: side * 0.34, halfWidth: 0.18, topY: 0.42, bottomY: 0.15, shoulderBias: 0.2 },
-        { z: -0.62, xOffset: side * 0.46, halfWidth: 0.27, topY: 0.52, bottomY: 0.16, shoulderBias: 0.3 },
-        { z: 0.08, xOffset: side * 0.51, halfWidth: 0.30, topY: 0.56, bottomY: 0.18, shoulderBias: 0.34 },
-        { z: 0.62, xOffset: side * 0.49, halfWidth: 0.28, topY: 0.56, bottomY: 0.22, shoulderBias: 0.34 },
-        { z: 0.80, xOffset: side * 0.46, halfWidth: 0.23, topY: 0.53, bottomY: 0.31, shoulderBias: 0.28 },
-      ],
-      16
-    );
+    const buildPod = () =>
+      buildLoftedHull(
+        [
+          { z: -1.72, xOffset: side * 0.22, halfWidth: 0.05, topY: 0.30, bottomY: 0.13, shoulderBias: 0.1 },
+          { z: -1.28, xOffset: side * 0.34, halfWidth: 0.18, topY: 0.42, bottomY: 0.15, shoulderBias: 0.2 },
+          { z: -0.62, xOffset: side * 0.46, halfWidth: 0.27, topY: 0.52, bottomY: 0.16, shoulderBias: 0.3 },
+          { z: 0.08, xOffset: side * 0.51, halfWidth: 0.30, topY: 0.56, bottomY: 0.18, shoulderBias: 0.34 },
+          { z: 0.62, xOffset: side * 0.49, halfWidth: 0.28, topY: 0.56, bottomY: 0.22, shoulderBias: 0.34 },
+          { z: 0.80, xOffset: side * 0.46, halfWidth: 0.23, topY: 0.53, bottomY: 0.31, shoulderBias: 0.28 },
+        ],
+        16
+      );
+    let podGeo: THREE.BufferGeometry;
+    if (side === -1) {
+      if (!sharedPodGeoL) sharedPodGeoL = buildPod();
+      podGeo = sharedPodGeoL;
+    } else {
+      if (!sharedPodGeoR) sharedPodGeoR = buildPod();
+      podGeo = sharedPodGeoR;
+    }
     const podMesh = new THREE.Mesh(podGeo, primaryPaintMat);
-    tagShadow(podMesh);
+    tagShadow(podMesh, true);
     chassisGroup.add(podMesh);
 
     // Recessed Dark Carbon Sidepod Radiator Mouth
@@ -505,7 +529,7 @@ export function createFormulaCarMesh(params: {
   chassisGroup.add(frontWingGroup);
 
   const fwMain = new THREE.Mesh(new THREE.BoxGeometry(1.98, 0.032, 0.40), carbonMat);
-  tagShadow(fwMain);
+  tagShadow(fwMain, true);
   frontWingGroup.add(fwMain);
 
   const breakableWingParts: THREE.Object3D[] = [];
@@ -513,7 +537,7 @@ export function createFormulaCarMesh(params: {
     const fwFlap = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.024, 0.22), primaryPaintMat);
     fwFlap.position.set(side * 0.49, 0.048, -0.07);
     fwFlap.rotation.set(0.22, side * -0.09, side * 0.03);
-    tagShadow(fwFlap);
+    tagShadow(fwFlap, false);
     frontWingGroup.add(fwFlap);
 
     const fwUpper = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.02, 0.12), accentMat);
@@ -524,7 +548,7 @@ export function createFormulaCarMesh(params: {
     const endplate = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.25, 0.56), primaryPaintMat);
     endplate.position.set(side * 0.99, 0.095, -0.03);
     endplate.rotation.z = side * -0.08;
-    tagShadow(endplate);
+    tagShadow(endplate, false);
     frontWingGroup.add(endplate);
 
     const diveplane = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.022, 0.28), accentMat);
@@ -543,7 +567,7 @@ export function createFormulaCarMesh(params: {
 
   const rwMain = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.042, 0.34), carbonMat);
   rwMain.rotation.x = 0.15;
-  tagShadow(rwMain);
+  tagShadow(rwMain, true);
   rearWingGroup.add(rwMain);
 
   const drsFlap = new THREE.Group();
@@ -553,7 +577,7 @@ export function createFormulaCarMesh(params: {
   const drsBlade = new THREE.Mesh(new THREE.BoxGeometry(1.14, 0.036, 0.24), primaryPaintMat);
   drsBlade.position.set(0, 0, 0.08);
   drsBlade.rotation.x = 0.36;
-  tagShadow(drsBlade);
+  tagShadow(drsBlade, false);
   drsFlap.add(drsBlade);
 
   const drsAccent = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.022, 0.08), accentMat);
@@ -563,7 +587,7 @@ export function createFormulaCarMesh(params: {
   for (const side of [-1, 1] as const) {
     const rwEnd = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.56, 0.50), carbonMat);
     rwEnd.position.set(side * 0.59, -0.05, 0);
-    tagShadow(rwEnd);
+    tagShadow(rwEnd, false);
     rearWingGroup.add(rwEnd);
 
     const endAccent = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.08, 0.42), accentMat);
@@ -723,33 +747,37 @@ export function createFormulaCarMesh(params: {
   steeringWheel.rotation.x = -0.28;
   chassisGroup.add(steeringWheel);
 
-  const swShape = new THREE.Shape();
-  swShape.moveTo(-0.135, 0.068);
-  swShape.lineTo(-0.072, 0.082);
-  swShape.lineTo(0.072, 0.082);
-  swShape.lineTo(0.135, 0.068);
-  swShape.quadraticCurveTo(0.148, 0.01, 0.136, -0.064);
-  swShape.lineTo(0.088, -0.074);
-  swShape.lineTo(0.058, -0.056);
-  swShape.lineTo(-0.058, -0.056);
-  swShape.lineTo(-0.088, -0.074);
-  swShape.lineTo(-0.136, -0.064);
-  swShape.quadraticCurveTo(-0.148, 0.01, -0.135, 0.068);
-  swShape.closePath();
+  if (!sharedSwPlateGeo) {
+    const swShape = new THREE.Shape();
+    swShape.moveTo(-0.135, 0.068);
+    swShape.lineTo(-0.072, 0.082);
+    swShape.lineTo(0.072, 0.082);
+    swShape.lineTo(0.135, 0.068);
+    swShape.quadraticCurveTo(0.148, 0.01, 0.136, -0.064);
+    swShape.lineTo(0.088, -0.074);
+    swShape.lineTo(0.058, -0.056);
+    swShape.lineTo(-0.058, -0.056);
+    swShape.lineTo(-0.088, -0.074);
+    swShape.lineTo(-0.136, -0.064);
+    swShape.quadraticCurveTo(-0.148, 0.01, -0.135, 0.068);
+    swShape.closePath();
 
-  const swPlateGeo = new THREE.ExtrudeGeometry(swShape, {
-    depth: 0.02,
-    bevelEnabled: true,
-    bevelThickness: 0.004,
-    bevelSize: 0.004,
-    bevelSegments: 2,
-  });
-  swPlateGeo.translate(0, 0, -0.01);
-  const wheelPlate = new THREE.Mesh(swPlateGeo, carbonMat);
+    sharedSwPlateGeo = new THREE.ExtrudeGeometry(swShape, {
+      depth: 0.02,
+      bevelEnabled: true,
+      bevelThickness: 0.004,
+      bevelSize: 0.004,
+      bevelSegments: 2,
+    });
+    sharedSwPlateGeo.translate(0, 0, -0.01);
+  }
+  const wheelPlate = new THREE.Mesh(sharedSwPlateGeo, carbonMat);
   steeringWheel.add(wheelPlate);
 
-  // Recessed OLED Telemetry Screen + Top Anti-Glare Eyebrow
-  const wheelScreenMat = new THREE.MeshBasicMaterial({ map: wheelTelemetry.texture });
+  // Recessed OLED Telemetry Screen + Top Anti-Glare Eyebrow (only live-rendered for player car)
+  const wheelScreenMat = wheelTelemetry
+    ? new THREE.MeshBasicMaterial({ map: wheelTelemetry.texture })
+    : new THREE.MeshBasicMaterial({ color: 0x050811 });
   const wheelScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.142, 0.071), wheelScreenMat);
   wheelScreen.position.set(0, 0.036, -0.015);
   wheelScreen.rotation.y = Math.PI;
@@ -832,7 +860,7 @@ export function createFormulaCarMesh(params: {
     const width = isRear ? 0.39 : 0.31;
 
     const tyre = new THREE.Mesh(getLatheTyreGeometry(isRear), rubberMat);
-    tagShadow(tyre);
+    tagShadow(tyre, true);
     wheelGroup.add(tyre);
 
     const stripeMat = new THREE.MeshStandardMaterial({
@@ -859,9 +887,11 @@ export function createFormulaCarMesh(params: {
     const rim = new THREE.Mesh(rimGeo, wheelCoverMat);
     wheelGroup.add(rim);
 
-    const rimLipGeo = new THREE.TorusGeometry(0.214, 0.009, 6, 24);
-    rimLipGeo.rotateY(Math.PI / 2);
-    const rimLipOuter = new THREE.Mesh(rimLipGeo, titaniumMat);
+    if (!sharedRimLipGeo) {
+      sharedRimLipGeo = new THREE.TorusGeometry(0.214, 0.009, 6, 24);
+      sharedRimLipGeo.rotateY(Math.PI / 2);
+    }
+    const rimLipOuter = new THREE.Mesh(sharedRimLipGeo, titaniumMat);
     rimLipOuter.position.x = width * 0.48 + 0.004;
     wheelGroup.add(rimLipOuter);
 
@@ -994,14 +1024,16 @@ export function createFormulaCarMesh(params: {
       exhaustGlowMat.emissiveIntensity = 0.08 + exhaustHeat * 1.55;
     }
 
-    wheelTelemetry.update(
-      t.gear,
-      t.speedKmh,
-      t.rpm,
-      t.drsActive,
-      t.ersPct ?? 100,
-      t.tyreTempC ?? 82
-    );
+    if (wheelTelemetry) {
+      wheelTelemetry.update(
+        t.gear,
+        t.speedKmh,
+        t.rpm,
+        t.drsActive,
+        t.ersPct ?? 100,
+        t.tyreTempC ?? 82
+      );
+    }
   };
 
   const setTyreCompound: FormulaCarRig['setTyreCompound'] = (compound) => {
@@ -1051,7 +1083,7 @@ export function createFormulaCarMesh(params: {
   };
 
   const dispose = () => {
-    wheelTelemetry.dispose();
+    wheelTelemetry?.dispose();
     numberTex.dispose();
   };
 
